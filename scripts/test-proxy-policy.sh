@@ -33,6 +33,7 @@ render() {
   mkdir -p "$tmp/conf.d"
   export BRIDGE_IP=127.0.0.1 PROXY_PORT VM_IP="$1" OLLAMA_UPSTREAM="127.0.0.1:${UPSTREAM_PORT}"
   if command -v envsubst >/dev/null 2>&1; then
+    # shellcheck disable=SC2016  # envsubst SHELL-FORMAT must stay literal
     envsubst '${BRIDGE_IP} ${PROXY_PORT} ${VM_IP} ${OLLAMA_UPSTREAM}' \
       <host/files/nginx-ollama.conf.template >"$tmp/conf.d/default.conf"
   else
@@ -49,9 +50,9 @@ port_in_use() {
 
 # wait_ready URL HEADER-REGEX [curl args...]: polls until the response headers match
 wait_ready() {
-  local url="$1" pattern="$2" i headers
+  local url="$1" pattern="$2" headers
   shift 2
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     headers="$(curl -s -D - -o /dev/null --max-time 1 "$@" "$url" 2>/dev/null || true)"
     if grep -qiE "$pattern" <<<"$headers"; then return 0; fi
     sleep 0.5
@@ -64,6 +65,7 @@ for port in "$PROXY_PORT" "$UPSTREAM_PORT"; do
 done
 
 # Upstream stub: 200 "upstream" only when the Host header is the loopback upstream (as Ollama requires)
+# shellcheck disable=SC2016  # JS source must not expand in the shell
 UPSTREAM_PORT="$UPSTREAM_PORT" STUB_TOKEN="$stub_token" node -e '
 const http = require("node:http");
 const port = Number(process.env.UPSTREAM_PORT);
