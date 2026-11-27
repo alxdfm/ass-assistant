@@ -1,0 +1,181 @@
+# Deviations from the original guide
+
+This project started from a step-by-step Portuguese guide ("Assistente pessoal local").
+That guide is kept as local-only notes (`docs/private/`, not in the repo). This page lists
+every place where the repository differs from it, and why. It also contains the
+specification of the `src/` modules that the tests assert (see [Spec contract](#spec-contract)).
+
+> Status: `src/` is intentionally not implemented. The tests in `src/__tests__/` are written
+> against the spec below. `npm run check` and `npm test` stay red until the modules are typed.
+
+## Deviations
+
+| Area | Guide | This repo | Reason |
+|---|---|---|---|
+| RAG input folder | `docs/` | `knowledge/` (gitignored except `.gitkeep`) | `docs/` is project documentation; RAG input may be private. See [ADR 0002](decisions/0002-knowledge-folder.md) |
+| Ollama location | local, `localhost:11434` | host Ollama behind an nginx allowlist proxy; `OLLAMA_URL=http://192.168.122.1:11434` | Hybrid topology, see [ADR 0001](decisions/0001-hybrid-topology.md) |
+| Ollama port / CLI | default port | Ollama binds `127.0.0.1:11435`; the host CLI needs `OLLAMA_HOST=127.0.0.1:11435` | The proxy owns 11434 on the bridge |
+| Host packages | build tools, cmake, alsa, whisper on the machine with the GPU | host gets only `mesa-vulkan-drivers`, `vulkan-tools`, `zstd`, `ca-certificates`, `curl`, `gettext-base`, `jq`, `nginx`; whisper.cpp, cmake and ALSA live in the VM | Keep the host surface small |
+| Google client | `googleapis` | `@googleapis/calendar` + `google-auth-library` | 0.8 MB vs 246 MB unpacked; one auth-library major. See [ADR 0003](decisions/0003-headless-google-oauth.md) |
+| Google login | `@google-cloud/local-auth` inside the chat | own loopback OAuth (PKCE S256, `state`) run as `npm run auth:google` over an SSH tunnel | local-auth listens on a random port on all interfaces, never prints the URL and only calls `xdg-open`: unusable on a headless VM |
+| Node typings / engine | `@types/node` latest | `@types/node ^24`, `engines.node >=24` | Match the runtime |
+| Config | single `config.ts` reading `process.env` | `config-schema.ts` (pure `parseConfig`) + `config.ts` (eager, fail-fast) | Testability |
+| Schemas | inside `intencao/anotacoes/consultas/agenda` | `schemas.ts` (pure) | Testability; `STATUS_ANOTACAO` is checked against the SQL `CHECK` |
+| Dates | `datas.ts` read the configured time zone | `hoje(agora, fuso)` and `calendario(agora, fuso)` take the zone explicitly; `datas.ts` does not import config | Pure, testable |
+| `calcularFim` | in `agenda.ts` | moved to `datas.ts` | Pure function, testable without Google |
+| Chunking | flush condition `atual && length > maximo` | adds `atual !== titulo` | The guide produced a title-only chunk when the first paragraph was larger than the limit |
+| `llm.ts` | hard-coded timeout, Portuguese errors | timeout from `LLM_TIMEOUT_MS`, English errors, embedding count guard, route + status in HTTP errors | Diagnosability |
+| Language | Portuguese everywhere | docs, errors, logs and dev-tool output in English; chat UI, LLM prompts, enum values and eval phrases stay Portuguese | Product text is data, not docs |
+| Compose | `pg18-trixie`, fixed password | pinned `pgvector/pgvector:0.8.7-pg18-trixie`, generated password from `.env`, TCP healthcheck, explicit project name `ass-assistant`, separate `docker-compose.test.yml` on tmpfs (port 5434) | Reproducibility and safe integration tests |
+| tsconfig | basic strict | adds `noUncheckedIndexedAccess`, `verbatimModuleSyntax`, `isolatedModules` | Stricter; the guide code already complies |
+| Tests | none | `src/__tests__/unit.test.ts`, `integration.test.ts`, `fake-ollama.ts` | Tests-first scaffold, see [ADR 0004](decisions/0004-testing-strategy.md) |
+| Scripts | manual commands | `scripts/` (VM) and `host/` (host kit) | Repeatable setup; host kit is never run by agents |
+| `.gitignore` | minimal | also ignores `.env*`, Google files (`credentials.json`, `client_secret*.json`, `token.json`), `backups/`, `knowledge/*`, `*.wav`, `docs/private/` | Public repo |
+| whisper.cpp | latest | pinned to `v1.9.6`, model `small` | Reproducibility |
+| Backups | `pg_dump > backup.sql` | `pg_dump -Fc` into `backups/` (mode 600, dir 700) | Validated, restorable, off-repo |
+| Eval | one appointment phrase with a work-specific wording | replaced by `Marca dentista amanhã às 15` | Neutral example for a public repo |
+| `eval/run.ts` | provided | left to the user, English output | It is guide step 8 code |
+| Postgres | 16 tested | 18 image | Simple SQL, low risk |
+
+## Spec contract
+
+All modules are ESM TypeScript under `src/`, imported with `.js` specifiers (NodeNext). "Asserted" = a test
+checks it; "Specified" = documented, not tested. Error-text assertions use regexes on the quoted fragment.
+
+### 4.1 `src/config-schema.ts` — pure, no side effects, does not read `process.env` (NEW vs guide)
+```ts
+export type Config = {
+  databaseUrl: string; ollamaUrl: string; chatModel: string; embedModel: string;
+  timezone: string; maxDistance: number; llmTimeoutMs: number; googleOauthPort: number;
+  whisperBin?: string; whisperModel?: string;
+};
+export function parseConfig(env: Record<string, string | undefined>): Config;
+```
+Rules (zod; empty string ⇒ treated as unset; unknown keys ignored):
+| Env key | Rule | Maps to |
+|---|---|---|
+| `DATABASE_URL` | required URL, protocol `postgres` or `postgresql` | `databaseUrl` |
+| `OLLAMA_URL` | required URL, protocol `http`/`https`; all trailing `/` stripped | `ollamaUrl` |
+| `CHAT_MODEL`, `EMBED_MODEL` | required non-empty; reject if matches `/cloud/i` with message containing `cloud model tags send data off-machine; use a local model` | `chatModel`, `embedModel` |
+| `TIMEZONE` | required; valid IANA (`new Intl.DateTimeFormat("en-US", { timeZone })` does not throw) | `timezone` |
+| `MAX_DISTANCE` | required number, `> 0` and `<= 2` | `maxDistance` |
+| `LLM_TIMEOUT_MS` | optional int `> 0`, default `180000` | `llmTimeoutMs` |
+| `GOOGLE_OAUTH_PORT` | optional int `1024..65535`, default `8085` | `googleOauthPort` |
+| `WHISPER_BIN`, `WHISPER_MODEL` | optional strings | `whisperBin`, `whisperModel` |
+
+On failure: throws `Error` whose message **starts with** `Invalid environment configuration` and contains
+**every** offending env key name (suggested: `"Invalid environment configuration (compare .env with .env.example):\n" + z.prettifyError(err)`). (Asserted.)
+Also asserted: `LLM_TIMEOUT_MS` of `0`, `abc`, `-1` and `1.5` is rejected; `GOOGLE_OAUTH_PORT` accepts `1024` and
+`65535` and rejects `1023` and `65536`; an empty string for any required key is treated as unset and the key is
+named as missing.
+
+### 4.2 `src/config.ts` (CHANGED vs guide)
+`export const config: Config = parseConfig(process.env);` — keeps fail-fast at startup. Not imported by unit tests.
+
+### 4.3 `src/schemas.ts` — pure (NEW; schemas moved out of intencao/anotacoes/consultas/agenda)
+```ts
+export const STATUS_ANOTACAO = ["em_andamento", "avancou", "concluida", "bloqueada", "nota"] as const;
+export const Intencao  // z.object({ intencao: z.enum(["anotar","listar_periodo","perguntar","agendar","desconhecida"]) })
+export const Extracao  // guide's definition; status: z.enum(STATUS_ANOTACAO); anotacoes .min(1)
+export type Anotacao = z.infer<typeof Extracao>["anotacoes"][number];
+export const Periodo   // guide's: { de: z.iso.date(), ate: z.iso.date(), empresa: z.string().nullable() }
+export const Evento    // guide's: titulo nullable, data z.iso.date().nullable(),
+                       // hora z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+                       // duracaoMinutos z.number().int().min(5).max(1440).nullable()
+```
+`STATUS_ANOTACAO` must equal the `CHECK (status IN (...))` list in `sql/001_init.sql` (asserted).
+
+### 4.4 `src/datas.ts` — pure, does NOT import config (CHANGED)
+```ts
+export function hoje(agora: Date, fuso: string): string;          // "YYYY-MM-DD" in fuso (guide body)
+export function calendario(agora: Date, fuso: string): string;    // 15 lines, guide body/format
+export function calcularFim(inicio: string, minutos: number): string; // MOVED here from agenda.ts; guide body
+```
+Both parameters required (callers pass `new Date(), config.timezone`). Line format (asserted):
+`YYYY-MM-DD <weekday pt-BR long>` + `" (hoje)"` / `" (amanhã)"` / `" (ontem)"` for delta 0/+1/−1.
+`calcularFim` returns `YYYY-MM-DDTHH:MM:SS` without `Z` (wall-clock arithmetic, no time-zone conversion).
+
+### 4.5 `src/chunk.ts` — pure (CHANGED: bug fix)
+`export function dividir(markdown: string, maximo = 1500): string[]` — guide's code with the flush condition
+changed to `if (atual && atual !== titulo && atual.length + paragrafo.length > maximo)` so a chunk is never
+just the title. Everything else as the guide (char-based limit; giant paragraph not cut; `#` in code blocks
+treated as a heading — documented limitation).
+
+### 4.6 `src/db.ts` (unchanged from guide)
+`export const pool: pg.Pool` (DATE parsed as `"YYYY-MM-DD"` text); `export const vetor = (v: number[]) => JSON.stringify(v)`.
+
+### 4.7 `src/llm.ts` (CHANGED: English texts, timeout from config, count guard)
+```ts
+export function gerarTexto(sistema: string, usuario: string): Promise<string>;
+export async function gerarJson<T extends z.ZodType>(schema: T, sistema: string, usuario: string, tentativas = 2): Promise<z.infer<T>>;
+export async function embed(textos: string[]): Promise<number[][]>;
+```
+- Requests as guide: `/api/chat` body `{ model: config.chatModel, messages, format, stream: false, think: false, options: { temperature: 0, num_ctx: 8192 } }`; `/api/embed` body `{ model: config.embedModel, input: textos, options: { num_gpu: 0 } }`; `signal: AbortSignal.timeout(config.llmTimeoutMs)`. Asserted: the chat request has `options.num_ctx === 8192`, the embed request has `options.num_gpu === 0`, and `LLM_TIMEOUT_MS` drives the fetch timeout (the integration test sets it to 1000 before importing the app modules and delays the fake Ollama's answer; the call must fail near the timeout with an error mentioning timeout/abort).
+- `gerarJson` sends `format` = `z.toJSONSchema(schema)` (an object); on invalid JSON it appends the assistant's text and a Portuguese user correction message (prompt, stays Portuguese) and retries; max `tentativas` calls.
+- Asserted error texts: non-2xx → contains `Ollama request to /api/chat failed with HTTP 500` (route + status; body truncated to 500 chars, asserted: the first 500 characters are kept, the 501st is not); after all attempts → contains `Model did not return valid JSON after 2 attempts`; embedding count mismatch → contains `Ollama returned 1 embeddings for 2 inputs`.
+- Specified log (stderr): `[llm] <ms>ms prompt_tokens=<n> output_tokens=<n>`.
+
+### 4.8 `src/intencao.ts` (imports `Intencao` from schemas) — `export async function classificar(frase: string): Promise<"anotar"|"listar_periodo"|"perguntar"|"agendar"|"desconhecida">`. Specified, not tested.
+
+### 4.9 `src/anotacoes.ts`
+```ts
+export function extrair(frase: string): Promise<{ anotacoes: Anotacao[] }>;   // system prompt includes calendario(new Date(), config.timezone)
+export async function salvar(anotacoes: Anotacao[], original: string): Promise<void>; // guide: embed first, then one transaction
+```
+Asserted: `extrair`'s system message contains a line with `(hoje)`; `salvar` stores `texto_original = original`
+and `modelo_embedding = config.embedModel` for each row; a DB error on any row rolls back all rows.
+
+### 4.10 `src/consultas.ts`
+```ts
+export async function listarPeriodo(frase: string): Promise<string>;
+export type Fonte = { fonte: string; conteudo: string; distancia: number };
+export async function buscar(pergunta: string, limite = 5): Promise<Fonte[]>;
+export async function perguntar(pergunta: string): Promise<string>;
+```
+Asserted (guide's SQL and strings): `listarPeriodo` lines `#${id} ${data} | ${empresa ?? "-"} | ${status} | ${resumo}`
+joined by `\n`, ordered by `data, id`, empresa compared case-insensitively; empty → exactly
+`Não encontrei anotações com esse filtro.`. `buscar` returns at most `limite` rows (default 5, asserted; an explicit limit is honoured), orders by ascending `distancia` (number) and only returns
+rows whose `modelo_embedding = config.embedModel`; annotation sources look like `anotação #<id> (<data>)`,
+chunk sources are the file name. `perguntar` filters `distancia <= config.maxDistance`; none → exactly
+`Não encontrei base para responder.` **without calling the chat model**; otherwise returns
+`<answer>\n\nTrechos consultados:\n[1] <fonte>...`. Specified logs: `[filter] ...`, `[search] ...`.
+
+### 4.11 `src/ingest.ts` (CLI, top-level await; CHANGED default folder)
+`tsx src/ingest.ts [folder]`, default folder `knowledge`. Non-recursive; only `*.md`; per file: `dividir` →
+`embed` → in one transaction `DELETE FROM trechos WHERE origem = <file name>` + inserts (idempotent).
+Asserted: stdout line `<file>: <n> chunks`; missing folder → non-zero exit and stderr containing `Folder not found`;
+re-running does not duplicate; non-`.md` files ignored.
+
+### 4.12 `src/autorizacao.ts` (NEW; Google authorization only; does NOT import config)
+```ts
+export const ESCOPOS: readonly string[];              // ["https://www.googleapis.com/auth/calendar.events"]
+export const CAMINHO_CREDENCIAIS = "credentials.json";
+export const CAMINHO_TOKEN = "token.json";
+export type Credenciais = { clientId: string; clientSecret: string };
+export function lerCredenciais(json: unknown): Credenciais;
+export function montarUrlAutorizacao(cred: Credenciais, porta: number, estado: string, desafioPkce: string): string;
+export function validarCallback(url: URL, estadoEsperado: string): string;
+export async function carregarCliente(): Promise<OAuth2Client>;   // from google-auth-library
+export async function executarLogin(porta: number): Promise<void>;
+```
+Asserted:
+- `lerCredenciais`: accepts `{ installed: { client_id, client_secret, ... } }`; anything else (`{ web: ... }`, `{}`, a string) throws with message containing `Desktop app`.
+- `montarUrlAutorizacao`: returns a `https://accounts.google.com/...` URL whose query has `client_id`, `redirect_uri=http://127.0.0.1:<porta>`, `response_type=code`, `access_type=offline`, `prompt=consent`, `code_challenge=<desafioPkce>`, `code_challenge_method=S256`, `state=<estado>`, and `scope` containing the calendar.events scope; the client secret never appears in the URL. (Use `new OAuth2Client({ clientId, clientSecret, redirectUri })` + `generateAuthUrl` with `CodeChallengeMethod.S256`.)
+- `validarCallback` (checks in this order): `error` param → throws containing `Authorization rejected by Google: <error>`; `state` ≠ expected → throws containing `OAuth state mismatch`; no `code` → throws containing `without authorization code`; else returns the code.
+Specified (not tested): `carregarCliente` throws `Google token not found. Run: npm run auth:google` when `token.json`
+is missing and a message pointing to `docs/runbooks/google-calendar.md` when `credentials.json` is missing;
+`executarLogin`: state = `randomBytes(16).toString("hex")`, PKCE via `generateCodeVerifierAsync()`,
+`http.createServer` bound to `127.0.0.1:<porta>`, handles only `GET /` with `code`/`error`/`state` (else 404),
+5-minute timeout `Timed out waiting for the Google callback`, `getToken({ code, codeVerifier, redirect_uri })`,
+writes `token.json` then `chmod 0o600` explicitly, warns if no `refresh_token`, closes the server.
+
+### 4.13 Other user modules (specified only)
+- `src/login-google.ts` (CLI): prints the URL and `ssh -N -L <port>:127.0.0.1:<port> <user>@<vm-ip>` instructions, calls `executarLogin(config.googleOauthPort)`.
+- `src/agenda.ts`: `extrairEvento(frase)` (Evento from schemas, `calendario(new Date(), config.timezone)`); `criarEvento(titulo, inicio, fim): Promise<string | null | undefined>` using `calendar` from `@googleapis/calendar` with `auth: await carregarCliente()`, pre-set id (`randomUUID` without dashes), `timeZone: config.timezone`; maps `invalid_grant` to `Google authorization expired or revoked (invalid_grant). Delete token.json and run: npm run auth:google` (with `{ cause }`). No interactive login inside the chat.
+- `src/voz.ts`: `ouvir(terminal)` as guide but paths from `config.whisperBin`/`config.whisperModel`; missing → `Set WHISPER_BIN and WHISPER_MODEL in .env (run scripts/install-whisper.sh)`.
+- `src/main.ts`: guide's loop; imports `calcularFim` from `./datas.js`; logs `[intent] ...` and `Error: ...`; Portuguese UI kept (`Confirma? (s/N)`, `Salvo.`, `Descartado.`, `Não entendi. Pode reformular?`, etc.).
+- `eval/run.ts` (user): guide's code; English output `FAILED "<frase>": expected <x>, got <y>`, `<n>/<m> correct`, sentinel `ERROR`.
+
+### 4.14 Language rule
+English: thrown errors, `console.error` diagnostics, output of dev tools (ingest, eval, auth CLI, scripts).
+Portuguese: chat UI text, LLM prompts (incl. the JSON-correction message), schema/DB enum values, eval phrases, user-facing return strings in `consultas.ts`. Inline comments may be Portuguese.
