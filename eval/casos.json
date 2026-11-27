@@ -1,0 +1,8 @@
+[
+  { "frase": "Hoje terminei o relatório da empresa Alfa", "esperado": "anotar" },
+  { "frase": "Na Beta avancei na tela de login", "esperado": "anotar" },
+  { "frase": "O que eu fiz ontem?", "esperado": "listar_periodo" },
+  { "frase": "Como resolvi aquele problema de timeout?", "esperado": "perguntar" },
+  { "frase": "Marca dentista amanhã às 15", "esperado": "agendar" },
+  { "frase": "banana azul talvez", "esperado": "desconhecida" }
+]
