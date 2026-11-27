@@ -40,7 +40,7 @@ cat <<PLAN
 Plan:
   1. apt-get install: mesa-vulkan-drivers vulkan-tools zstd ca-certificates curl gettext-base jq
   2. Show the Vulkan devices (note the index of the discrete GPU for 02 --vk-device)
-  3. Download ollama-linux-amd64.tar.zst ${VERSION} + sha256sum.txt from github.com/ollama/ollama and verify
+  3. Refuse to continue if a stale /usr/lib/ollama.old exists (checked before any download), then download ollama-linux-amd64.tar.zst ${VERSION} + sha256sum.txt from github.com/ollama/ollama and verify
      the tarball against the SHA-256 pinned in host/files/ollama-sha256.txt (and against the release file)
   4. Check the tarball members (allowlist: bin/ollama and lib/ollama/ only; no hardlinks, no setuid),
      extract into a staging directory under /var/tmp (free space is checked first: about 3x the tarball),
@@ -68,6 +68,23 @@ elif command -v vulkaninfo >/dev/null 2>&1; then
   log "Note the index of the discrete GPU (GPUn) - use it with: 02-harden-ollama.sh --vk-device N"
 fi
 
+# A leftover from an earlier run must never be restored over good libraries: refuse instead.
+# Runs before any download; in a dry run it only warns.
+check_stale_lib_old() {
+  local advice
+  [[ -e /usr/lib/ollama.old ]] || return 0
+  if [[ -d /usr/lib/ollama ]] && [[ -n "$(find /usr/lib/ollama -mindepth 1 -print -quit 2>/dev/null)" ]]; then
+    advice="Inspect it, remove it (sudo rm -rf /usr/lib/ollama.old) and run again."
+  else
+    advice="/usr/lib/ollama is missing or empty (a crash between the two renames?): do NOT delete it. Move it back (sudo mv -T /usr/lib/ollama.old /usr/lib/ollama) and run again."
+  fi
+  if is_dry; then
+    warn "(dry run) /usr/lib/ollama.old already exists (left by an earlier run); a real run would stop. $advice"
+    return 0
+  fi
+  die "/usr/lib/ollama.old already exists (left by an earlier run). $advice"
+}
+
 # Downloads, verifies, stages and swaps the release tarball (see the plan above)
 install_ollama_release() {
   local tarball sums base actual release listing bad stage resolved link vulkan_lib
@@ -78,6 +95,7 @@ install_ollama_release() {
   sums="$TMP_DIR/sha256sum.txt"
   stage="$TMP_DIR/stage"
   base="https://github.com/ollama/ollama/releases/download/${VERSION}"
+  check_stale_lib_old
   preflight_disk_space "$base/ollama-linux-amd64.tar.zst"
   run curl -fL --proto '=https' --tlsv1.2 -o "$tarball" "$base/ollama-linux-amd64.tar.zst"
   run curl -fL --proto '=https' --tlsv1.2 -o "$sums" "$base/sha256sum.txt"
@@ -121,10 +139,6 @@ install_ollama_release() {
   bad=$(find "$stage" -perm /6000)
   [[ -z "$bad" ]] || die "The tarball has setuid/setgid entries: $(head -5 <<<"$bad")"
 
-  # A leftover from an earlier run must never be restored over good libraries: refuse instead
-  if [[ -e /usr/lib/ollama.old ]]; then
-    die "/usr/lib/ollama.old already exists (left by an earlier run). Inspect it, remove it (sudo rm -rf /usr/lib/ollama.old) and run again."
-  fi
   if systemctl is-active --quiet ollama 2>/dev/null; then
     systemctl stop ollama
     SERVICE_STOPPED=1
