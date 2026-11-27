@@ -1,0 +1,19 @@
+name: ass-assistant-test
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    environment:
+      POSTGRES_USER: assistente
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: assistente_test
+    ports: ["127.0.0.1:5434:5432"]
+    tmpfs:
+      - /var/lib/postgresql
+    volumes:
+      - ./sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP on purpose: during init the temporary server only listens on the unix socket
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U assistente -d assistente_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
