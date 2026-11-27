@@ -8,6 +8,7 @@ VM_IP=""
 BRIDGE_IP="192.168.122.1"
 PROXY_PORT="11434"
 OLLAMA_LOOPBACK="127.0.0.1:11435"
+# shellcheck disable=SC2034  # used by scripts that source this file
 OLLAMA_PORT="${OLLAMA_LOOPBACK##*:}"
 ASSUME_YES=0
 # Arguments not consumed by parse_net_flags end up here
@@ -58,7 +59,9 @@ require_cmd() {
 check_os() {
   local id="" version=""
   if [[ -r /etc/os-release ]]; then
+    # shellcheck disable=SC1091  # system file, not part of the repo
     id=$(. /etc/os-release && printf '%s' "${ID:-}")
+    # shellcheck disable=SC1091  # system file, not part of the repo
     version=$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")
   fi
   if [[ "$id" != "ubuntu" || "$version" != "24.04" ]]; then
@@ -77,6 +80,7 @@ confirm() {
 }
 
 # Create a temp dir (default: under /tmp), removed on exit. Sets TMP_DIR.
+# shellcheck disable=SC2120  # args are optional mktemp flags
 make_tmp() {
   TMP_DIR=$(mktemp -d "$@")
   # shellcheck disable=SC2064
@@ -173,6 +177,7 @@ parse_net_flags() {
     valid_ipv4 "$VM_IP" || die "Invalid --vm-ip: $VM_IP"
   fi
   valid_ipv4 "$BRIDGE_IP" || die "Invalid --bridge-ip: $BRIDGE_IP"
+  # shellcheck disable=SC2015  # die when either check fails is intended
   [[ "$PROXY_PORT" =~ ^[0-9]+$ ]] && ((PROXY_PORT >= 1 && PROXY_PORT <= 65535)) ||
     die "Invalid --port: $PROXY_PORT"
 }

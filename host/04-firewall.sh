@@ -58,6 +58,7 @@ confirm
 
 make_tmp
 export VM_IP BRIDGE_IP PROXY_PORT
+# shellcheck disable=SC2016  # envsubst SHELL-FORMAT must stay literal
 render_template '${VM_IP} ${BRIDGE_IP} ${PROXY_PORT}' "$HOST_DIR/files/host-firewall.nft.template" "$TMP_DIR/host-firewall.nft"
 
 run nft -c -f "$TMP_DIR/host-firewall.nft"

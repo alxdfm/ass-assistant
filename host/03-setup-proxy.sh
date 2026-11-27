@@ -55,8 +55,10 @@ command -v envsubst >/dev/null 2>&1 || is_dry || die "envsubst not found (packag
 make_tmp
 export BRIDGE_IP PROXY_PORT VM_IP
 export OLLAMA_UPSTREAM="$OLLAMA_LOOPBACK"
+# shellcheck disable=SC2016  # envsubst SHELL-FORMAT must stay literal
 render_template '${BRIDGE_IP} ${PROXY_PORT} ${VM_IP} ${OLLAMA_UPSTREAM}' \
   "$HOST_DIR/files/nginx-ollama.conf.template" "$TMP_DIR/ass-ollama-proxy.conf"
+# shellcheck disable=SC2016  # envsubst SHELL-FORMAT must stay literal
 render_template '${BRIDGE_IP}' "$HOST_DIR/files/nginx-wait-bridge.conf" "$TMP_DIR/10-wait-libvirt-bridge.conf"
 
 install_file "$TMP_DIR/ass-ollama-proxy.conf" "$CONF" 644
