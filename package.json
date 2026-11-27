@@ -1,0 +1,41 @@
+{
+  "name": "ass-assistant",
+  "private": true,
+  "type": "module",
+  "description": "Local personal assistant: TypeScript + Ollama + Postgres/pgvector + whisper.cpp + Google Calendar",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "chat": "tsx --env-file=.env src/main.ts",
+    "ingest": "tsx --env-file=.env src/ingest.ts",
+    "eval": "tsx --env-file=.env eval/run.ts",
+    "auth:google": "tsx --env-file=.env src/login-google.ts",
+    "check": "tsc --noEmit",
+    "test": "tsx --test \"src/**/__tests__/unit.test.ts\"",
+    "test:integration": "bash scripts/test-integration.sh",
+    "verify": "npm run check && npm test",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:psql": "docker compose exec db psql -U assistente -d assistente",
+    "db:backup": "bash scripts/backup-db.sh",
+    "db:restore": "bash scripts/restore-db.sh",
+    "proxy:check": "bash scripts/check-ollama-proxy.sh",
+    "health": "bash scripts/health.sh",
+    "voice:test": "bash scripts/test-voice.sh",
+    "lint:sh": "shellcheck scripts/*.sh host/*.sh host/files/*.sh",
+    "lint:public": "bash scripts/check-public-text.sh"
+  },
+  "dependencies": {
+    "@googleapis/calendar": "^20.2.0",
+    "google-auth-library": "^11.3.4",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
