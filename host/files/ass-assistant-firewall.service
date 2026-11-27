@@ -1,0 +1,18 @@
+[Unit]
+Description=ass-assistant host input filter for the libvirt bridge
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target libvirtd.service virtnetworkd.service shutdown.target
+Conflicts=shutdown.target
+RequiresMountsFor=/etc/ass-assistant /usr/sbin
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/ass-assistant/host-firewall.nft
+ExecReload=/usr/sbin/nft -f /etc/ass-assistant/host-firewall.nft
+ExecStop=-/usr/sbin/nft delete table inet ass_assistant
+
+[Install]
+WantedBy=sysinit.target
+RequiredBy=libvirtd.service

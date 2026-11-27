@@ -1,0 +1,22 @@
+# Managed by ass-assistant host/04-firewall.sh - do not edit by hand
+# Input filter only (never touches forward, so libvirt NAT keeps working).
+# The first two lines make the file idempotent: create (if absent) then delete the table.
+table inet ass_assistant {}
+delete table inet ass_assistant
+table inet ass_assistant {
+  chain input {
+    type filter hook input priority filter - 10; policy accept;
+    iifname "lo" accept
+    iifname != "virbr0" ip daddr ${BRIDGE_IP} tcp dport ${PROXY_PORT} drop
+    iifname "virbr0" jump from_vm
+  }
+  chain from_vm {
+    ct state established,related accept
+    udp dport { 53, 67 } accept
+    tcp dport 53 accept
+    icmp type { echo-request, destination-unreachable, time-exceeded } accept
+    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept
+    ip saddr ${VM_IP} ip daddr ${BRIDGE_IP} tcp dport ${PROXY_PORT} accept
+    counter drop
+  }
+}

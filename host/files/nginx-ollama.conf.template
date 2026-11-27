@@ -1,0 +1,27 @@
+# Managed by ass-assistant host/03-setup-proxy.sh — do not edit by hand
+server {
+    listen ${BRIDGE_IP}:${PROXY_PORT};
+    server_name _;
+    server_tokens off;
+    # Exact allowlist: "//api/chat" must not be normalised into an allowed route
+    merge_slashes off;
+    access_log /var/log/nginx/ass-ollama-proxy.access.log;
+    error_log  /var/log/nginx/ass-ollama-proxy.error.log warn;
+
+    allow ${VM_IP};
+    deny all;
+
+    client_max_body_size 8m;
+    proxy_http_version 1.1;
+    # Ollama rejects non-loopback Host headers: never change this to $host
+    proxy_set_header Host ${OLLAMA_UPSTREAM};
+    proxy_set_header Connection "";
+    proxy_set_header Origin "";
+    proxy_read_timeout 300s;
+    proxy_send_timeout 300s;
+    proxy_buffering off;
+
+    location = /api/chat  { limit_except POST { deny all; } proxy_pass http://${OLLAMA_UPSTREAM}; }
+    location = /api/embed { limit_except POST { deny all; } proxy_pass http://${OLLAMA_UPSTREAM}; }
+    location / { return 403; }
+}

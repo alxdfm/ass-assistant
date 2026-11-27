@@ -1,0 +1,3 @@
+# SHA-256 of ollama-linux-amd64.tar.zst per release, one "<version>  <hash>" per line.
+# Add a line only in a reviewed commit, after cross-checking the hash with the GitHub release page.
+v0.40.18  b82649006cb5b54ed1237fa2d1a26a7f939a4fd03150033759acbff7ff315adf
