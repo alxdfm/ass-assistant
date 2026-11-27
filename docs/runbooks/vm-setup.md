@@ -1,0 +1,71 @@
+# VM setup runbook
+
+> Host side must be set up first ([host-setup](host-setup.md)); it is untested. Everything
+> here runs in the VM from the repo root.
+
+## 1. System packages
+
+`bash scripts/setup-system.sh [--with-ffmpeg]` runs `sudo apt-get` (build tools, cmake,
+alsa-utils, shellcheck). It checks Node >= 24 and Docker Compose.
+
+## 2. Bootstrap
+
+`bash scripts/bootstrap.sh` creates `.env` (mode 600, generated database password), creates
+`knowledge/` and `backups/`, runs `npm ci`, starts the database and checks the tables. It does
+not run tests (they are red until `src/` exists).
+
+`npm ci` prints an `allow-scripts` warning for esbuild's postinstall and a `node-domexception`
+deprecation. Both are harmless; `tsx` works. It aborts if `.env` is missing but the
+database volume `ass-assistant_dados` exists: restore your `.env` instead.
+
+## 3. Check the proxy
+
+`npm run proxy:check` (`npm run proxy:check -- --quick` for embeddings only; the `--` is required). Expect OK for embed/chat and 403 for
+everything else. See [troubleshooting](../troubleshooting.md) on failure.
+
+## 4. Voice
+
+`bash scripts/install-whisper.sh` (env `WHISPER_DIR`, `WHISPER_REF`, `WHISPER_MODEL_NAME`)
+builds whisper.cpp and fills `WHISPER_BIN`/`WHISPER_MODEL` in `.env` if empty.
+The `small`, `small-q5_1` and `base` models are checked against pinned SHA-256 values; other model
+names are not verified (known gap).
+`npm run voice:test [seconds]` records and transcribes. A headless VM may record silence.
+
+## 5. Google
+
+[google-calendar](google-calendar.md) (optional).
+
+## 6. Write `src/` from the spec
+
+The spec is in [guide-deviations](../guide-deviations.md#spec-contract). Type the modules one
+by one; `npm test` turns green suite by suite (each suite fails only on its own missing module).
+Run `npm run check` and `npm run verify`. For DB/LLM modules run `npm run test:integration`
+(uses a throwaway database on port 5434 and a fake Ollama). `eval/run.ts` is also yours to write.
+
+## 7. Using it
+
+- `npm run ingest [folder]`: put fictitious `.md` files in `knowledge/` first.
+- `npm run eval` (after writing `eval/run.ts`): compares intents with `eval/casos.json`.
+- `npm run chat`, with this manual script (no sensitive data):
+  1. A report mentioning two companies in one sentence: check that two notes are proposed.
+  2. `O que eu fiz hoje?`
+  3. A question about one of the notes.
+  4. A question with no base in your data: it must say it has no base.
+  5. Ask to schedule something tomorrow: answer `n` first, then repeat and confirm.
+  6. `/voz` and speak one of the requests.
+  Nothing is saved or scheduled without your `s`. There is no conversation memory.
+
+## Backup and restore
+
+`npm run db:backup` writes `backups/<db>-YYYYmmdd-HHMMSS.dump` (mode 600). It contains personal
+notes: store it encrypted and off the VM; never commit it.
+`bash scripts/restore-db.sh backups/<file> --yes` restores (refuses without `--yes`). It validates
+the dump with `pg_restore --list`, prints the target database and its row counts, writes a safety
+backup of the current contents first, then restores in a single transaction that stops at the first
+error (a failed restore leaves the previous data in place). `DB_NAME` accepts letters, digits and `_`.
+
+## Schema changes
+
+`sql/001_init.sql` runs only on an empty volume. For later changes apply `ALTER TABLE` manually.
+`docker compose down -v` deletes all notes: never use it on the dev stack. The `.env` password
+must match an already initialised volume.
