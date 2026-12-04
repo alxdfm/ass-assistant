@@ -75,5 +75,6 @@ Decisions:
 ## Ollama endpoint allowlist is a contract
 
 The set of Ollama routes the app uses equals the proxy allowlist. A new endpoint requires
-a change to `host/files/nginx-ollama.conf.template`, a policy test in
+a change to `host/files/nginx-ollama.conf.template` (its own exact `location` with a fixed
+`proxy_pass` path and an emptied query string), a policy test in
 `scripts/test-proxy-policy.sh`, and a new ADR.

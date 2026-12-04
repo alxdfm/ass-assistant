@@ -7,9 +7,10 @@ with TypeScript, Ollama, Postgres + pgvector, whisper.cpp and Google Calendar. T
 that drives the design: **the LLM suggests, the code validates and executes**.
 
 > **Status**
-> - `src/` is intentionally not implemented yet. The tests in `src/__tests__/` are the
->   specification (see [Spec contract](docs/guide-deviations.md#spec-contract)).
->   `npm run check` and `npm test` **fail until the modules are written**.
+> - `src/` is implemented following the [Spec contract](docs/guide-deviations.md#spec-contract).
+>   `npm run verify` and `npm run test:integration` (fake Ollama, throwaway database) cover part
+>   of it: `main`, `voz`, `agenda`, `intencao`, `login-google` and the login flow in
+>   `autorizacao` have no tests. `eval/run.ts` is not written yet.
 > - The host-side configuration (`host/` kit, nginx proxy, systemd hardening, GPU via
 >   Vulkan) is **untested**: it was written from documentation, without access to the host.
 > - Voice, real models and Google Calendar are untested as well.
@@ -40,8 +41,8 @@ runs there and everything else stays in the VM. See
 2. **VM**: follow [docs/runbooks/vm-setup.md](docs/runbooks/vm-setup.md)
    (`scripts/setup-system.sh`, `scripts/bootstrap.sh`, `npm run proxy:check`, whisper).
 3. **Google Calendar** (optional): [docs/runbooks/google-calendar.md](docs/runbooks/google-calendar.md).
-4. Type the `src/` modules from the spec until `npm run verify` is green, then
-   `npm run ingest`, `npm run eval` and `npm run chat`.
+4. `npm run verify`, then `npm run ingest` and `npm run chat`. `npm run eval` works only after
+   you write `eval/run.ts`.
 
 ## npm commands
 
@@ -91,7 +92,7 @@ Host kit (`host/`, copied to the host, reviewed, then run by you; `01`-`05` hono
 ```
 .env.example  package.json  tsconfig.json  docker-compose.yml  docker-compose.test.yml
 sql/001_init.sql            schema (runs only on an empty volume)
-src/                        app modules (typed by you) + src/__tests__/ (the spec)
+src/                        app modules + src/__tests__/ (the spec)
 eval/casos.json             evaluation phrases
 knowledge/                  RAG input (gitignored except .gitkeep)
 scripts/                    VM-side scripts

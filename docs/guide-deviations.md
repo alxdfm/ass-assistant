@@ -5,8 +5,8 @@ That guide is kept as local-only notes (`docs/private/`, not in the repo). This 
 every place where the repository differs from it, and why. It also contains the
 specification of the `src/` modules that the tests assert (see [Spec contract](#spec-contract)).
 
-> Status: `src/` is intentionally not implemented. The tests in `src/__tests__/` are written
-> against the spec below. `npm run check` and `npm test` stay red until the modules are typed.
+> Status: `src/` implements the spec below; the tests in `src/__tests__/` are written against it.
+> It has not been exercised against real models or Google.
 
 ## Deviations
 
@@ -36,6 +36,11 @@ specification of the `src/` modules that the tests assert (see [Spec contract](#
 | Eval | one appointment phrase with a work-specific wording | replaced by `Marca dentista amanhã às 15` | Neutral example for a public repo |
 | `eval/run.ts` | provided | left to the user, English output | It is guide step 8 code |
 | Postgres | 16 tested | 18 image | Simple SQL, low risk |
+| End of input in the chat | `question()` loop with top-level await | terminal `close` aborts every `question()`; the loop ends, a pending confirmation counts as no, the pool is closed | The guide loop exits with code 13 (unsettled top-level await) on EOF |
+| Login URL | printed by the CLI | printed by `executarLogin` after the callback server is listening; `login-google.ts` prints only the tunnel command | The URL needs the per-login `state` and PKCE challenge |
+| Closing the chat | model calls in flight keep running | When stdin is a terminal, Ctrl+C or Ctrl+D cancels model calls (`cancelarChamadas`), never a started transaction or event creation. While a confirmed side effect runs (`salvar`, including its embedding call, or `criarEvento`), it is not cancelled: a notice is printed and the chat exits after it ends; a second Ctrl+C exits at once (the note is not saved; the event may or may not exist). With redirected input, end of input lets the request in progress finish and print its result (a confirmation reached afterwards counts as no) | Quitting is prompt at the keyboard; piped use still gets its answer |
+| Type-ahead at the confirmation | text typed without Enter stays in the line | discarded before `Confirma? (s/N)` | A bare Enter must never confirm a side effect |
+| Ollama timeout error | raw abort error | `Ollama request to <route> timed out after <ms> ms` (original error as `cause`) | Diagnosability |
 
 ## Spec contract
 
@@ -101,19 +106,23 @@ changed to `if (atual && atual !== titulo && atual.length + paragrafo.length > m
 just the title. Everything else as the guide (char-based limit; giant paragraph not cut; `#` in code blocks
 treated as a heading — documented limitation).
 
-### 4.6 `src/db.ts` (unchanged from guide)
-`export const pool: pg.Pool` (DATE parsed as `"YYYY-MM-DD"` text); `export const vetor = (v: number[]) => JSON.stringify(v)`.
+### 4.6 `src/db.ts` (CHANGED: transaction helper)
+`export const pool: pg.Pool` (DATE parsed as `"YYYY-MM-DD"` text); `export const vetor = (v: number[]) => JSON.stringify(v)`;
+`export function emTransacao<T>(trabalho: (cliente: pg.PoolClient) => Promise<T>): Promise<T>` (one client, `BEGIN`,
+the callback, `COMMIT`; `ROLLBACK` and rethrow on error; always releases). Used by `salvar` and `ingest`.
 
 ### 4.7 `src/llm.ts` (CHANGED: English texts, timeout from config, count guard)
 ```ts
 export function gerarTexto(sistema: string, usuario: string): Promise<string>;
 export async function gerarJson<T extends z.ZodType>(schema: T, sistema: string, usuario: string, tentativas = 2): Promise<z.infer<T>>;
 export async function embed(textos: string[]): Promise<number[][]>;
+export function cancelarChamadas(): void;
 ```
-- Requests as guide: `/api/chat` body `{ model: config.chatModel, messages, format, stream: false, think: false, options: { temperature: 0, num_ctx: 8192 } }`; `/api/embed` body `{ model: config.embedModel, input: textos, options: { num_gpu: 0 } }`; `signal: AbortSignal.timeout(config.llmTimeoutMs)`. Asserted: the chat request has `options.num_ctx === 8192`, the embed request has `options.num_gpu === 0`, and `LLM_TIMEOUT_MS` drives the fetch timeout (the integration test sets it to 1000 before importing the app modules and delays the fake Ollama's answer; the call must fail near the timeout with an error mentioning timeout/abort).
+- Requests as guide: `/api/chat` body `{ model: config.chatModel, messages, format, stream: false, think: false, options: { temperature: 0, num_ctx: 8192 } }`; `/api/embed` body `{ model: config.embedModel, input: textos, options: { num_gpu: 0 } }`; `signal: AbortSignal.any([AbortSignal.timeout(config.llmTimeoutMs), <module-level cancel signal>])`. Asserted: the chat request has `options.num_ctx === 8192`, the embed request has `options.num_gpu === 0`, and `LLM_TIMEOUT_MS` drives the fetch timeout (the integration test sets it to 1000 before importing the app modules and delays the fake Ollama's answer; the call must fail near the timeout with an error mentioning timeout/abort).
 - `gerarJson` sends `format` = `z.toJSONSchema(schema)` (an object); on invalid JSON it appends the assistant's text and a Portuguese user correction message (prompt, stays Portuguese) and retries; max `tentativas` calls.
 - Asserted error texts: non-2xx → contains `Ollama request to /api/chat failed with HTTP 500` (route + status; body truncated to 500 chars, asserted: the first 500 characters are kept, the 501st is not); after all attempts → contains `Model did not return valid JSON after 2 attempts`; embedding count mismatch → contains `Ollama returned 1 embeddings for 2 inputs`.
 - Specified log (stderr): `[llm] <ms>ms prompt_tokens=<n> output_tokens=<n>`.
+- Specified (not tested): `cancelarChamadas()` aborts a module-level `AbortController`: model calls in flight and any later ones reject with an `AbortError` (not reported as a timeout). `main` calls it when the terminal closes and stdin is a terminal (Ctrl+C, Ctrl+D), not on end of redirected input, and not while a confirmed side effect (`salvar`, `criarEvento`) is running: it prints a Portuguese notice and lets the action finish; a second Ctrl+C ends the process at once (the note is not saved; the event may or may not exist). It affects model calls only: a `salvar` transaction or a Google `events.insert` already started is never aborted. A network failure throws `Ollama request to <url> failed: <reason>` with the original error as `cause`.
 
 ### 4.8 `src/intencao.ts` (imports `Intencao` from schemas) — `export async function classificar(frase: string): Promise<"anotar"|"listar_periodo"|"perguntar"|"agendar"|"desconhecida">`. Specified, not tested.
 
@@ -142,7 +151,11 @@ chunk sources are the file name. `perguntar` filters `distancia <= config.maxDis
 
 ### 4.11 `src/ingest.ts` (CLI, top-level await; CHANGED default folder)
 `tsx src/ingest.ts [folder]`, default folder `knowledge`. Non-recursive; only `*.md`; per file: `dividir` →
-`embed` → in one transaction `DELETE FROM trechos WHERE origem = <file name>` + inserts (idempotent).
+`embed` in sequential batches of 16 chunks → in one transaction `DELETE FROM trechos WHERE origem = <file name>` + inserts (idempotent).
+Specified (not tested): an emptied file still deletes its old chunks and prints `<file>: 0 chunks` (no embed call);
+a file deleted from the folder keeps its chunks (remove them with `DELETE FROM trechos WHERE origem = '<file name>'`);
+`*.md` entries that are not regular files (symlinks, directories) are not followed and are reported on stderr as
+`Skipped <name>: not a regular file`.
 Asserted: stdout line `<file>: <n> chunks`; missing folder → non-zero exit and stderr containing `Folder not found`;
 re-running does not duplicate; non-`.md` files ignored.
 
@@ -155,6 +168,7 @@ export type Credenciais = { clientId: string; clientSecret: string };
 export function lerCredenciais(json: unknown): Credenciais;
 export function montarUrlAutorizacao(cred: Credenciais, porta: number, estado: string, desafioPkce: string): string;
 export function validarCallback(url: URL, estadoEsperado: string): string;
+export async function carregarCredenciais(): Promise<Credenciais>; // reads and validates credentials.json
 export async function carregarCliente(): Promise<OAuth2Client>;   // from google-auth-library
 export async function executarLogin(porta: number): Promise<void>;
 ```
@@ -170,10 +184,10 @@ is missing and a message pointing to `docs/runbooks/google-calendar.md` when `cr
 writes `token.json` then `chmod 0o600` explicitly, warns if no `refresh_token`, closes the server.
 
 ### 4.13 Other user modules (specified only)
-- `src/login-google.ts` (CLI): prints the URL and `ssh -N -L <port>:127.0.0.1:<port> <user>@<vm-ip>` instructions, calls `executarLogin(config.googleOauthPort)`.
+- `src/login-google.ts` (CLI): checks `credentials.json` first (`carregarCredenciais`), then prints the `ssh -N -L <port>:127.0.0.1:<port> <user>@<vm-ip>` instructions and calls `executarLogin(config.googleOauthPort)`, which prints the authorization URL once it is listening.
 - `src/agenda.ts`: `extrairEvento(frase)` (Evento from schemas, `calendario(new Date(), config.timezone)`); `criarEvento(titulo, inicio, fim): Promise<string | null | undefined>` using `calendar` from `@googleapis/calendar` with `auth: await carregarCliente()`, pre-set id (`randomUUID` without dashes), `timeZone: config.timezone`; maps `invalid_grant` to `Google authorization expired or revoked (invalid_grant). Delete token.json and run: npm run auth:google` (with `{ cause }`). No interactive login inside the chat.
 - `src/voz.ts`: `ouvir(terminal)` as guide but paths from `config.whisperBin`/`config.whisperModel`; missing → `Set WHISPER_BIN and WHISPER_MODEL in .env (run scripts/install-whisper.sh)`.
-- `src/main.ts`: guide's loop; imports `calcularFim` from `./datas.js`; logs `[intent] ...` and `Error: ...`; Portuguese UI kept (`Confirma? (s/N)`, `Salvo.`, `Descartado.`, `Não entendi. Pode reformular?`, etc.).
+- `src/main.ts`: guide's loop; when stdin is a terminal, input typed without Enter is discarded before each confirmation; imports `calcularFim` from `./datas.js`; logs `[intent] ...` and `Error: ...`; Portuguese UI kept (`Confirma? (s/N)`, `Salvo.`, `Descartado.`, `Não entendi. Pode reformular?`, etc.).
 - `eval/run.ts` (user): guide's code; English output `FAILED "<frase>": expected <x>, got <y>`, `<n>/<m> correct`, sentinel `ERROR`.
 
 ### 4.14 Language rule

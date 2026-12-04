@@ -30,6 +30,9 @@ first `TRUNCATE`).
 
 Accepted
 
+Note (2026-12-04): `src/` is now implemented against the spec. The progressive-red phase is over
+and all suites are expected to stay green.
+
 ## Date
 
 2026-11-26
