@@ -71,6 +71,7 @@ const http = require("node:http");
 const port = Number(process.env.UPSTREAM_PORT);
 http.createServer((req, res) => {
   res.setHeader("X-Stub-Token", process.env.STUB_TOKEN);
+  res.setHeader("X-Stub-Uri", req.url);
   if (req.headers.host !== `127.0.0.1:${port}`) { res.statusCode = 421; res.end("bad-host"); return; }
   req.resume();
   req.on("end", () => { res.statusCode = 200; res.end("upstream"); });
@@ -101,9 +102,31 @@ expect_code() {
   if [[ "$got" == "$expected" ]]; then ok "$label -> $got"; else fail "$label -> $got (expected $expected)"; fi
 }
 
+# expect_upstream LABEL EXPECTED_URI [curl args...]: HTTP 200 and the upstream received exactly EXPECTED_URI
+expect_upstream() {
+  local label="$1" expected="$2" got uri
+  shift 2
+  : >"$tmp/headers"
+  got="$(curl -s -D "$tmp/headers" -o "$body" -w '%{http_code}' --max-time 10 "$@" || true)"
+  uri="$(sed -n 's/^[Xx]-[Ss]tub-[Uu]ri: //p' "$tmp/headers" | tr -d '\r')"
+  if [[ "$got" == "200" && "$uri" == "$expected" ]]; then
+    ok "$label -> upstream got $uri"
+  else
+    fail "$label -> $got, upstream got '${uri}' (expected 200 and '${expected}')"
+  fi
+}
+
 expect_code "POST /api/chat" 200 -X POST -d '{}' "$base/api/chat"
 if [[ "$(cat "$body")" == "upstream" ]]; then ok "POST /api/chat body reached the upstream with the loopback Host header"; else fail "POST /api/chat body was '$(cat "$body")' (expected 'upstream')"; fi
 expect_code "POST /api/embed" 200 -X POST -d '{}' "$base/api/embed"
+# The upstream must only ever see the two fixed URIs: no query string, no client spelling of the path
+expect_upstream "POST /api/chat URI" /api/chat -X POST -d '{}' "$base/api/chat"
+expect_upstream "POST /api/embed URI" /api/embed -X POST -d '{}' "$base/api/embed"
+expect_upstream "POST /api/chat?x=1 (query dropped)" /api/chat -X POST -d '{}' "$base/api/chat?x=1"
+expect_upstream "POST /api/embed?model=x (query dropped)" /api/embed -X POST -d '{}' "$base/api/embed?model=x"
+expect_upstream "POST /api/%63hat (encoded letter)" /api/chat --path-as-is -X POST -d '{}' "$base/api/%63hat"
+expect_upstream "POST /api/./chat (dot segment)" /api/chat --path-as-is -X POST -d '{}' "$base/api/./chat"
+expect_upstream "POST /api/pull/../chat (parent segment)" /api/chat --path-as-is -X POST -d '{}' "$base/api/pull/../chat"
 expect_code "GET /api/chat" 403 "$base/api/chat"
 expect_code "GET /api/tags" 403 "$base/api/tags"
 expect_code "POST /api/pull" 403 -X POST -d '{}' "$base/api/pull"

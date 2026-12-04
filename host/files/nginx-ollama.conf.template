@@ -21,7 +21,9 @@ server {
     proxy_send_timeout 300s;
     proxy_buffering off;
 
-    location = /api/chat  { limit_except POST { deny all; } proxy_pass http://${OLLAMA_UPSTREAM}; }
-    location = /api/embed { limit_except POST { deny all; } proxy_pass http://${OLLAMA_UPSTREAM}; }
+    # Fixed upstream URI and empty query string: Ollama never sees the client's spelling of the
+    # path (percent-encoding, dot segments) nor any query parameters
+    location = /api/chat  { limit_except POST { deny all; } set $args ""; proxy_pass http://${OLLAMA_UPSTREAM}/api/chat; }
+    location = /api/embed { limit_except POST { deny all; } set $args ""; proxy_pass http://${OLLAMA_UPSTREAM}/api/embed; }
     location / { return 403; }
 }
