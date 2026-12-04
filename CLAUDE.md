@@ -16,10 +16,9 @@ The host holds sensitive assets; the host kit is reviewed and run by the user.
 
 ## Status
 
-`src/` is typed by the user. Do not implement `src/` modules unless the user explicitly
-asks. The tests in `src/__tests__/` are the spec (`docs/guide-deviations.md#spec-contract`).
-`npm run check` and `npm test` are red until the user writes the modules. Host-side
-configuration is untested.
+`src/` implements the spec in `docs/guide-deviations.md#spec-contract`; the tests in
+`src/__tests__/` remain the spec and must stay green. Change `src/` only when the user asks.
+Host-side configuration is untested.
 
 ## Commands and definition of done
 
