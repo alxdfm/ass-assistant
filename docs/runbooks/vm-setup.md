@@ -12,7 +12,7 @@ alsa-utils, shellcheck). It checks Node >= 24 and Docker Compose.
 
 `bash scripts/bootstrap.sh` creates `.env` (mode 600, generated database password), creates
 `knowledge/` and `backups/`, runs `npm ci`, starts the database and checks the tables. It does
-not run tests (they are red until `src/` exists).
+not run tests.
 
 `npm ci` prints an `allow-scripts` warning for esbuild's postinstall and a `node-domexception`
 deprecation. Both are harmless; `tsx` works. It aborts if `.env` is missing but the
@@ -35,16 +35,17 @@ names are not verified (known gap).
 
 [google-calendar](google-calendar.md) (optional).
 
-## 6. Write `src/` from the spec
+## 6. Check `src/`
 
-The spec is in [guide-deviations](../guide-deviations.md#spec-contract). Type the modules one
-by one; `npm test` turns green suite by suite (each suite fails only on its own missing module).
-Run `npm run check` and `npm run verify`. For DB/LLM modules run `npm run test:integration`
-(uses a throwaway database on port 5434 and a fake Ollama). `eval/run.ts` is also yours to write.
+The spec is in [guide-deviations](../guide-deviations.md#spec-contract). Run `npm run verify`.
+For DB/LLM changes also run `npm run test:integration` (uses a throwaway database on port 5434
+and a fake Ollama). `eval/run.ts` is yours to write.
 
 ## 7. Using it
 
-- `npm run ingest [folder]`: put fictitious `.md` files in `knowledge/` first.
+- `npm run ingest [folder]`: put fictitious `.md` files in `knowledge/` first. Emptying a file and
+  ingesting again removes its chunks; deleting a file does not: its chunks stay until you run
+  `DELETE FROM trechos WHERE origem = '<file name>'` (`npm run db:psql`).
 - `npm run eval` (after writing `eval/run.ts`): compares intents with `eval/casos.json`.
 - `npm run chat`, with this manual script (no sensitive data):
   1. A report mentioning two companies in one sentence: check that two notes are proposed.
@@ -54,6 +55,8 @@ Run `npm run check` and `npm run verify`. For DB/LLM modules run `npm run test:i
   5. Ask to schedule something tomorrow: answer `n` first, then repeat and confirm.
   6. `/voz` and speak one of the requests.
   Nothing is saved or scheduled without your `s`. There is no conversation memory.
+  Ctrl+C or Ctrl+D right after an `s` waits for the save or event to finish; a second Ctrl+C quits
+  at once (the note is not saved; check the calendar, the event may or may not exist).
 
 ## Backup and restore
 

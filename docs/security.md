@@ -22,10 +22,16 @@ specifics are in local-only notes (`docs/private/`, not in the repo).
 ## Controls
 
 - **Allowlist proxy**: nginx on the bridge IP, two routes, POST only, source IP pinned to the
-  VM, 8 MB body limit, fixed `Host` header. Everything else is 403.
+  VM, 8 MB body limit, fixed `Host` header. Everything else is 403. Each route is forwarded with a
+  fixed upstream URI and the query string is dropped, so Ollama never sees the client's spelling of
+  the path or any query parameter.
 - **systemd hardening** for Ollama: `ProtectHome`, `ProtectSystem=strict`, `PrivateTmp`,
   `NoNewPrivileges`, `ProtectKernelTunables/Modules`, `ProtectControlGroups`, `RestrictSUIDSGID`,
   `LockPersonality`, `RestrictRealtime`, an empty `CapabilityBoundingSet` and `OLLAMA_NO_CLOUD=1`.
+  `IPAddressDeny` blocks private, carrier-grade NAT and link-local IPv4 networks and all IPv6
+  (`::/0`); `IPAddressAllow=localhost` keeps loopback, public IPv4 addresses stay reachable for model
+  pulls, and
+  `InaccessiblePaths=-/mnt -/media` hides mounted and removable disks from the service.
   `PrivateDevices` (and other options that filter devices) are deliberately not set: they hide the GPU.
   A commented tier 2 is shipped in the drop-in; enable one line at a time.
 - **Loopback bind**: Ollama listens only on `127.0.0.1:11435`.
@@ -66,6 +72,10 @@ them encrypted and off the VM, never commit them. Terminal logs may show filters
   interfaces (e.g. SSH). Mitigation: `ufw` active or the shipped `ass_assistant` nftables table
   (`04-firewall.sh`). `verify.sh` lists the exposed listeners.
 - GPU denial of service (a heavy request can stall the host GPU).
+- `IPAddressDeny`/`IPAddressAllow` are silently without effect if systemd cannot attach its cgroup
+  eBPF filter; `verify.sh` checks the configured properties, not the enforcement. A DNS server or HTTP
+  proxy on a private network, or an IPv6-only connection, makes model pulls fail.
+- LAN peers that use public IPv4 addresses are not covered by `IPAddressDeny`.
 - Any process in the VM can reach the proxy, and the VM also hosts other projects.
 - `setcap` is ineffective under `NoNewPrivileges`; `AmbientCapabilities=CAP_PERFMON` is untested.
 - All host-side controls are untested.
