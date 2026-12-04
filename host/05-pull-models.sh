@@ -53,7 +53,8 @@ log "Models to pull: ${models[*]}"
 confirm
 
 for m in "${models[@]}"; do
-  run ollama pull "$m"
+  run ollama pull "$m" ||
+    die "ollama pull '$m' failed. On 'operation not permitted', connect timeouts or DNS errors, the service's IPAddressDeny may be blocking a DNS server or proxy on a private network, or an IPv6-only connection: see docs/troubleshooting.md."
 done
 
 if is_dry; then

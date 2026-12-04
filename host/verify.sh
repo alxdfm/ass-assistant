@@ -37,7 +37,8 @@ if grep -qxF "${BRIDGE_IP}:${PROXY_PORT}" <<<"$addrs"; then ok "Proxy listens on
 
 props=$(systemctl show ollama -p ProtectHome -p ProtectSystem -p NoNewPrivileges -p PrivateTmp \
   -p ProtectKernelTunables -p ProtectKernelModules -p ProtectControlGroups -p RestrictSUIDSGID \
-  -p LockPersonality -p CapabilityBoundingSet -p Environment 2>/dev/null || true)
+  -p LockPersonality -p CapabilityBoundingSet -p Environment \
+  -p IPAddressAllow -p IPAddressDeny -p InaccessiblePaths 2>/dev/null || true)
 for expected in ProtectHome=yes ProtectSystem=strict NoNewPrivileges=yes PrivateTmp=yes \
   ProtectKernelTunables=yes ProtectKernelModules=yes ProtectControlGroups=yes RestrictSUIDSGID=yes \
   LockPersonality=yes; do
@@ -45,6 +46,22 @@ for expected in ProtectHome=yes ProtectSystem=strict NoNewPrivileges=yes Private
 done
 if grep -qxF 'CapabilityBoundingSet=' <<<"$props"; then ok "systemd: CapabilityBoundingSet is empty"; else bad "systemd: expected an empty CapabilityBoundingSet"; fi
 if grep -qE '^Environment=.*OLLAMA_NO_CLOUD=1' <<<"$props"; then ok "systemd: OLLAMA_NO_CLOUD=1"; else bad "systemd: expected OLLAMA_NO_CLOUD=1 in Environment"; fi
+
+# The expected deny list comes from the shipped drop-in; systemd may print the prefixes in any order
+read -ra deny_expected <<<"$(sed -n 's/^IPAddressDeny=//p' "$HOST_DIR/files/ollama-hardening.conf" 2>/dev/null | tr '\n' ' ' || true)"
+deny_actual=" $(sed -n 's/^IPAddressDeny=//p' <<<"$props") "
+if [[ ${#deny_expected[@]} -eq 0 ]]; then
+  bad "systemd: no IPAddressDeny line found in $HOST_DIR/files/ollama-hardening.conf"
+else
+  missing=""
+  for prefix in "${deny_expected[@]}"; do
+    [[ "$deny_actual" == *" ${prefix} "* ]] || missing+=" ${prefix}"
+  done
+  if [[ -z "$missing" ]]; then ok "systemd: IPAddressDeny covers the private networks"; else bad "systemd: IPAddressDeny is missing:${missing}"; fi
+fi
+allow_actual=" $(sed -n 's/^IPAddressAllow=//p' <<<"$props") "
+if [[ "$allow_actual" == *" 127.0.0.0/8 "* ]]; then ok "systemd: IPAddressAllow includes loopback"; else bad "systemd: expected 127.0.0.0/8 in IPAddressAllow"; fi
+if grep -qxF 'InaccessiblePaths=-/mnt -/media' <<<"$props"; then ok "systemd: InaccessiblePaths=-/mnt -/media"; else bad "systemd: expected InaccessiblePaths=-/mnt -/media"; fi
 
 code=$(http_code -X POST "http://${BRIDGE_IP}:${PROXY_PORT}/api/chat")
 if [[ "$code" == "403" ]]; then ok "Proxy denies the host itself on POST /api/chat (403)"; else bad "Proxy POST /api/chat from the host returned '${code}' (expected 403)"; fi
@@ -55,7 +72,7 @@ if [[ "$code" == "200" ]]; then ok "Direct loopback access works (200)"; else ba
 
 # Host input filter for traffic coming from the VM (virbr0): ufw active or the shipped nftables table
 fw=""
-if command -v ufw >/dev/null 2>&1 && ufw_status=$(ufw status 2>/dev/null) && grep -q '^Status: active' <<<"$ufw_status"; then
+if command -v ufw >/dev/null 2>&1 && ufw_status=$(ufw_c status 2>/dev/null) && grep -q '^Status: active' <<<"$ufw_status"; then
   fw="ufw"
 elif command -v nft >/dev/null 2>&1 && nft list table inet ass_assistant >/dev/null 2>&1; then
   fw="nftables table ass_assistant"

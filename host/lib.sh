@@ -182,6 +182,10 @@ parse_net_flags() {
     die "Invalid --port: $PROXY_PORT"
 }
 
+# Untranslated ufw, for output that is parsed. LANGUAGE too: Ubuntu's gettext reads it before
+# LC_ALL, and a pt_BR host prints "Estado: ativo" instead of "Status: active".
+ufw_c() { LC_ALL=C LANGUAGE=C ufw "$@"; }
+
 # Addresses of listening TCP sockets, one per line (e.g. 127.0.0.1:11435)
 listening_addrs() {
   ss -ltnH | awk '{print $4}'

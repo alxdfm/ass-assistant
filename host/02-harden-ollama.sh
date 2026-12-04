@@ -44,11 +44,21 @@ fi
 cat <<PLAN
 Plan:
   1. Install $DROPIN (mode 644): bind to ${OLLAMA_LOOPBACK}, OLLAMA_NO_CLOUD=1, ProtectHome/ProtectSystem/PrivateTmp/
-     NoNewPrivileges plus the kernel/capability/SUID hardening lines (see the file for the optional tier 2)
+     NoNewPrivileges plus the kernel/capability/SUID hardening lines (see the file for the optional tier 2),
+     IPAddressDeny for private and link-local IPv4 networks and all IPv6 (loopback stays allowed) and
+     /mnt, /media hidden from the service (InaccessiblePaths)
   2. systemctl daemon-reload && systemctl restart ollama
   3. Verify the listening sockets and print the systemd exposure score
 GPU selection: ${gpu_note}
 PLAN
+
+# IPAddressDeny also applies to DNS lookups: a nameserver on a private or IPv6 address breaks 'ollama pull'
+if [[ -r /etc/resolv.conf ]]; then
+  nameservers=$(awk '$1 == "nameserver" && $2 !~ /^127\./ && $2 != "::1" { printf "%s ", $2 }' /etc/resolv.conf)
+  if [[ -n "$nameservers" ]]; then
+    warn "Non-loopback nameserver(s) in /etc/resolv.conf: ${nameservers}- if any is on a private or link-local network or is an IPv6 address, IPAddressDeny will make 'ollama pull' fail (see docs/troubleshooting.md)."
+  fi
+fi
 confirm
 
 print_rollback() {
@@ -58,6 +68,9 @@ Rollback (if the GPU stops working or the service fails):
   sudo rm /etc/systemd/system/ollama.service.d/10-hardening.conf
   sudo systemctl daemon-reload && sudo systemctl restart ollama
 If 'ollama ps' shows CPU after this, roll back the drop-in and re-add its lines one by one.
+If only 'ollama pull' fails ("operation not permitted", connect timeouts or DNS errors), the
+IPAddressDeny line is the likely cause: a DNS server or proxy on a private network, or an IPv6-only
+connection. See docs/troubleshooting.md.
 ROLLBACK
 }
 
