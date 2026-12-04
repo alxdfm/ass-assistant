@@ -14,10 +14,6 @@ require_cmd docker
 unset COMPOSE_FILE COMPOSE_PROJECT_NAME
 compose=(docker compose -p ass-assistant-test -f docker-compose.test.yml)
 
-if [[ ! -f src/main.ts ]]; then
-  echo "Note: src/ is not implemented yet - these tests are expected to fail until the modules are written."
-fi
-
 # shellcheck disable=SC2317  # invoked via trap
 cleanup() {
   if [[ "${KEEP_TEST_DB:-0}" == "1" ]]; then

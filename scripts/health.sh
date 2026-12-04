@@ -75,7 +75,7 @@ fi
 if command -v arecord >/dev/null 2>&1; then ok "arecord present"; else warn "arecord not found (run: bash scripts/setup-system.sh)"; fi
 
 # Application code
-if [[ -f src/main.ts ]]; then ok "src/main.ts present"; else warn "src/ not implemented yet - the tests in src/__tests__/ are the spec"; fi
+if [[ -f src/main.ts ]]; then ok "src/main.ts present"; else fail "src/main.ts is missing"; fi
 
 # Disk
 avail_kb="$(df -Pk / | awk 'NR==2 {print $4}')"

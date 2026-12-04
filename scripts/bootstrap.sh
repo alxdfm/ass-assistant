@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Creates .env (with a generated database password), installs npm dependencies and starts the dev database.
-# Idempotent: an existing .env is never modified. Does NOT run the tests (they are red until src/ exists).
+# Idempotent: an existing .env is never modified. Does NOT run the tests.
 # Usage: bash scripts/bootstrap.sh
 set -euo pipefail
 # shellcheck source=scripts/lib.sh
@@ -63,5 +63,5 @@ Next steps:
   2. bash scripts/install-whisper.sh
   3. npm run voice:test
   4. docs/runbooks/google-calendar.md
-  5. npm run verify   (red until src/ is written: the tests are the spec)
+  5. npm run verify
 NEXT
