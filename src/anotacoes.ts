@@ -1,6 +1,6 @@
 import { config } from "./config.js";
 import { calendario } from "./datas.js";
-import { emTransacao, vetor } from "./db.js";
+import { emTransacao, pool, vetor } from "./db.js";
 import { embed, gerarJson } from "./llm.js";
 import { Extracao } from "./schemas.js";
 import type { Anotacao } from "./schemas.js";
@@ -33,4 +33,19 @@ export async function salvar(anotacoes: Anotacao[], original: string): Promise<v
       );
     }
   });
+}
+
+export type AnotacaoSalva = Anotacao & { id: string }; // o pg devolve bigint como texto
+
+export async function obter(id: number): Promise<AnotacaoSalva | null> {
+  const { rows } = await pool.query<AnotacaoSalva>(
+    "SELECT id, data, empresa, tarefa, status, resumo FROM anotacoes WHERE id = $1",
+    [id],
+  );
+  return rows[0] ?? null;
+}
+
+export async function apagar(id: number): Promise<boolean> {
+  const { rowCount } = await pool.query("DELETE FROM anotacoes WHERE id = $1", [id]);
+  return (rowCount ?? 0) > 0;
 }

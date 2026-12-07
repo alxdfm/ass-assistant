@@ -250,6 +250,49 @@ describe("anotacoes (src/anotacoes.ts)", () => {
     const { rows } = await poolTeste.query("SELECT count(*)::int AS n FROM anotacoes");
     assert.equal(rows[0].n, 0);
   });
+
+  describe("obter and apagar", () => {
+    const a3: Anot = {
+      data: "2026-12-05",
+      empresa: null,
+      tarefa: "api",
+      status: "em_andamento",
+      resumo: "api nova",
+    };
+
+    beforeEach(async () => {
+      for (const a of [a1, a2, a3]) await inserirAnotacao(a);
+      await inserirTrecho("timeout.md", "timeout no servidor de pagamentos");
+    });
+
+    const idsRestantes = async () =>
+      (await poolTeste.query("SELECT id FROM anotacoes ORDER BY id")).rows.map((r) => r.id);
+
+    it("obter returns the stored fields with the id as text", async () => {
+      assert.deepEqual(await m.obter(2), { id: "2", ...a2 });
+      assert.equal(fake.chamadas.length, 0);
+    });
+
+    it("obter returns null for an unknown id", async () => {
+      assert.equal(await m.obter(99), null);
+      assert.equal(fake.chamadas.length, 0);
+    });
+
+    it("apagar removes only that note and leaves the trechos alone", async () => {
+      assert.equal(await m.apagar(2), true);
+      assert.deepEqual(await idsRestantes(), ["1", "3"]);
+      const { rows } = await poolTeste.query("SELECT count(*)::int AS n FROM trechos");
+      assert.equal(rows[0].n, 1);
+      assert.equal(await m.obter(2), null);
+      assert.equal(fake.chamadas.length, 0);
+    });
+
+    it("apagar returns false for an unknown id and removes nothing", async () => {
+      assert.equal(await m.apagar(99), false);
+      assert.deepEqual(await idsRestantes(), ["1", "2", "3"]);
+      assert.equal(fake.chamadas.length, 0);
+    });
+  });
 });
 
 // ------------------------------------------------------------------ consultas
