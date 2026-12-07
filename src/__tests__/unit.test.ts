@@ -558,3 +558,80 @@ describe("comandos (src/comandos.ts)", () => {
     });
   }
 });
+
+// --------------------------------------------------------------------- titulo
+
+describe("limparTitulo (src/titulo.ts)", () => {
+  let m: typeof import("../titulo.js");
+  before(async () => {
+    m = await import("../titulo.js");
+  });
+
+  // [título do modelo, frase do usuário, esperado]
+  const casos: [string | null, string, string | null][] = [
+    ["Marca teste", "Marca teste para hoje às 23", "Teste"],
+    ["marca um teste do assistente", "marca um teste do assistente amanhã", "Teste do assistente"],
+    ["reunião com a Alfa", "marca reunião com a Alfa amanhã", "Reunião com a Alfa"],
+    ["Almoço com a equipe", "Almoço com a equipe amanhã", "Almoço com a equipe"],
+    ["MARCAR UMA Reunião", "marcar uma reunião amanhã", "Reunião"],
+    ["  Agende   dentista  ", "  Agende dentista amanhã", "Dentista"],
+    ["coloca na agenda revisão do carro", "coloca na agenda revisão do carro sexta", "Revisão do carro"],
+    [
+      "Adicione na minha agenda um compromisso para revisar o contrato",
+      "Adicione na minha agenda um compromisso para revisar o contrato amanhã",
+      "Revisar o contrato",
+    ],
+    ["cria um evento de lançamento", "cria um evento de lançamento sexta", "Lançamento"],
+    ["marcar compromisso de família", "marcar compromisso de família sábado", "Família"],
+    ["marca evento anual", "marca evento anual sexta", "Evento anual"],
+    ["marca umidade do solo", "marca umidade do solo amanhã", "Umidade do solo"],
+    ["Marcação de exame", "marca marcação de exame amanhã", "Marcação de exame"],
+    ["Marca-passo: revisão", "Marca-passo: revisão amanhã", "Marca-passo: revisão"],
+    ["Marca-passo: revisão", "marca marca-passo: revisão amanhã", "Marca-passo: revisão"],
+    ["Agendamento da vistoria", "agenda agendamento da vistoria amanhã", "Agendamento da vistoria"],
+    ["Revisar e marcar exames", "marca revisar e marcar exames amanhã", "Revisar e marcar exames"],
+    // só o primeiro pedido é removido
+    ["marcar criar protótipo", "marcar criar protótipo amanhã", "Criar protótipo"],
+    ["marca 1:1 com a Beta", "marca 1:1 com a Beta amanhã", "1:1 com a Beta"],
+
+    // pontuação depois do verbo
+    ["Marca, dentista", "Marca, dentista amanhã às 15.", "Dentista"],
+    ["Marca. Dentista", "Marca. Dentista amanhã.", "Dentista"],
+    ["marca na minha agenda: dentista", "marca na minha agenda: dentista amanhã às 15", "Dentista"],
+    ["Marca - dentista", "Marca - dentista amanhã", "Dentista"],
+
+    // títulos que começam com uma palavra da lista, mas não repetem o pedido
+    ["Criar conta no banco", "Marca criar conta no banco amanhã às 10", "Criar conta no banco"],
+    ["Agenda de vacinação", "Marca agenda de vacinação amanhã", "Agenda de vacinação"],
+    ["Criar protótipo", "marcar criar protótipo amanhã", "Criar protótipo"],
+    ["Agenda de vacinação", "Agenda de vacinação amanhã às 10", "Agenda de vacinação"],
+    ["Marca d’água: revisão", "Marca d’água: revisão amanhã", "Marca d’água: revisão"],
+    ["Marca d'água", "Marca d'água amanhã", "Marca d'água"],
+    ["Marca da Alfa: lançamento", "marca da Alfa: lançamento amanhã", "Marca da Alfa: lançamento"],
+    ["Marcar dentista", "Marca dentista amanhã às 15", "Marcar dentista"],
+    ["Marca dentista", "Por favor, marca dentista amanhã", "Marca dentista"],
+    ["marca", "Dentista amanhã", "Marca"],
+    // limitação conhecida: o título é igual a um pedido feito com o mesmo verbo
+    ["Criar conta no banco", "Criar conta no banco amanhã às 10", "Conta no banco"],
+
+    // acentos decompostos (NFD)
+    ["marca reunião".normalize("NFD"), "marca reunião amanhã".normalize("NFD"), "Reunião"],
+
+    // nada aproveitável
+    [null, "marca dentista amanhã", null],
+    ["", "marca amanhã", null],
+    ["   ", "marca amanhã", null],
+    ["marca", "marca amanhã às 10", null],
+    [" Agendar ", "Agendar amanhã", null],
+    ["marca um", "marca um amanhã", null],
+    ["marca na agenda", "marca na agenda amanhã", null],
+    ["cria um evento para", "cria um evento para amanhã", null],
+    ["marca -", "marca - amanhã", null],
+    ["Marca.", "Marca. Amanhã às 10.", null],
+  ];
+  for (const [titulo, frase, esperado] of casos) {
+    it(`turns ${JSON.stringify(titulo)} from ${JSON.stringify(frase)} into ${JSON.stringify(esperado)}`, () => {
+      assert.equal(m.limparTitulo(titulo, frase), esperado);
+    });
+  }
+});

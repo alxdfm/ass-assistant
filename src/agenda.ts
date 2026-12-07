@@ -5,9 +5,10 @@ import { config } from "./config.js";
 import { calendario } from "./datas.js";
 import { gerarJson } from "./llm.js";
 import { Evento } from "./schemas.js";
+import { limparTitulo } from "./titulo.js";
 
-export function extrairEvento(frase: string) {
-  return gerarJson(
+export async function extrairEvento(frase: string) {
+  const evento = await gerarJson(
     Evento,
     `Extraia o compromisso. Use null no que não foi dito; não invente horário.
 Use hora no formato HH:MM de 24 horas.
@@ -15,6 +16,7 @@ Calendário:
 ${calendario(new Date(), config.timezone)}`,
     frase,
   );
+  return { ...evento, titulo: limparTitulo(evento.titulo, frase) };
 }
 
 function ehInvalidGrant(erro: unknown): boolean {

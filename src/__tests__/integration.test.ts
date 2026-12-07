@@ -399,6 +399,31 @@ describe("consultas (src/consultas.ts)", () => {
   });
 });
 
+// --------------------------------------------------------------------- agenda
+
+describe("agenda (src/agenda.ts)", () => {
+  let m: typeof import("../agenda.js");
+  before(async () => {
+    m = await import("../agenda.js");
+  });
+
+  const evento = (titulo: string, hora: string) => ({ titulo, data: "2026-12-08", hora, duracaoMinutos: null });
+
+  it("extrairEvento removes the request verb repeated in the title", async () => {
+    fake.filaChat.push(JSON.stringify(evento("Marca teste", "15:00")));
+    assert.deepEqual(await m.extrairEvento("Marca teste amanhã às 15"), evento("Teste", "15:00"));
+    assert.equal(chamadasChat().length, 1);
+  });
+
+  it("extrairEvento keeps a title that only looks like a request", async () => {
+    fake.filaChat.push(JSON.stringify(evento("Agenda de vacinação", "10:00")));
+    assert.deepEqual(
+      await m.extrairEvento("Agenda de vacinação amanhã às 10"),
+      evento("Agenda de vacinação", "10:00"),
+    );
+  });
+});
+
 // --------------------------------------------------------------------- ingest
 
 describe("ingest (src/ingest.ts)", () => {
