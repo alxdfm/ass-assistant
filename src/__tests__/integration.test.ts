@@ -422,6 +422,15 @@ describe("agenda (src/agenda.ts)", () => {
       evento("Agenda de vacinação", "10:00"),
     );
   });
+
+  it("extrairEvento replaces the model date with the next weekday named in the sentence", async () => {
+    const { proximoDiaCitado } = await import("../datas.js");
+    fake.filaChat.push(JSON.stringify(evento("Teste", "15:00")));
+    const antes = proximoDiaCitado("quarta às 15", new Date(), process.env.TIMEZONE!);
+    const { data } = await m.extrairEvento("Marca teste quarta às 15");
+    const depois = proximoDiaCitado("quarta às 15", new Date(), process.env.TIMEZONE!);
+    assert.ok(data === antes || data === depois, String(data));
+  });
 });
 
 // --------------------------------------------------------------------- ingest

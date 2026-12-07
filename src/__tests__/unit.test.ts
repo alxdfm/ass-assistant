@@ -264,6 +264,47 @@ describe("datas (src/datas.ts)", () => {
     assert.equal(m.hoje(new Date("2026-11-26T15:00:00Z"), "Asia/Tokyo"), "2026-11-27");
   });
 
+  it("proximoDiaCitado returns the next date of the weekday in the sentence", () => {
+    // 2026-12-07 é uma segunda-feira
+    const agora = new Date("2026-12-07T15:00:00Z");
+    const casos: [string, string | null][] = [
+      ["marca dentista terça às 14", "2026-12-08"],
+      ["marca dentista quarta às 14", "2026-12-09"],
+      ["marca dentista quinta-feira 14h", "2026-12-10"],
+      ["reunião sexta que vem", "2026-12-11"],
+      ["almoço sábado", "2026-12-12"],
+      ["almoço no Domingo, ao meio-dia", "2026-12-13"],
+      ["marca dentista segunda às 14", "2026-12-14"],
+      ["marca dentista sexta feira de manhã", "2026-12-11"],
+      ["marca dentista quarta 14h30", "2026-12-09"],
+      ["marca dentista quarta 14 horas", "2026-12-09"],
+      ["marca dentista quarta das 14 às 15", "2026-12-09"],
+      ["marca dentista quarta pela manhã", "2026-12-09"],
+      ["marca amanhã às 10 a retro da sexta", null],
+      ["marca entrega da quinta às 10 hoje", null],
+      ["marca dentista hoje, segunda, às 14", null],
+      ["marca dentista quarta, 23 de dezembro, às 14", null],
+      ["23 de dezembro, quarta, às 14", null],
+      ["dia primeiro, sexta", null],
+      ["daqui a duas semanas na quarta", null],
+      ["semana que vem na quarta às 14", null],
+      ["na quarta, semana que vem", null],
+      ["na próxima semana, quarta às 14", null],
+      ["mês que vem, na sexta às 10", null],
+      ["daqui duas semanas na quarta", null],
+      ["1º de maio, sexta", null],
+      ["buscar a segunda via amanhã", null],
+      ["pagar a quarta parcela hoje às 10", null],
+      ["marca de quarta para quinta às 10", null],
+      ["marca sexta dia 18 às 10", null],
+      ["marca sexta 18/12", null],
+      ["marca dentista amanhã às 14", null],
+    ];
+    for (const [frase, esperado] of casos) {
+      assert.equal(m.proximoDiaCitado(frase, agora, "America/Sao_Paulo"), esperado, frase);
+    }
+  });
+
   it("calendario returns 15 lines around today", () => {
     const linhas = m.calendario(new Date("2026-11-26T15:00:00Z"), "America/Sao_Paulo").split("\n");
     assert.equal(linhas.length, 15);

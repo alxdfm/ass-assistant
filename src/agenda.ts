@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { calendar } from "@googleapis/calendar";
 import { carregarCliente } from "./autorizacao.js";
 import { config } from "./config.js";
-import { calendario } from "./datas.js";
+import { calendario, proximoDiaCitado } from "./datas.js";
 import { gerarJson } from "./llm.js";
 import { Evento } from "./schemas.js";
 import { limparTitulo } from "./titulo.js";
@@ -16,7 +16,11 @@ Calendário:
 ${calendario(new Date(), config.timezone)}`,
     frase,
   );
-  return { ...evento, titulo: limparTitulo(evento.titulo, frase) };
+  return {
+    ...evento,
+    titulo: limparTitulo(evento.titulo, frase),
+    data: proximoDiaCitado(frase, new Date(), config.timezone) ?? evento.data,
+  };
 }
 
 function ehInvalidGrant(erro: unknown): boolean {
