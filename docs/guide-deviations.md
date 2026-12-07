@@ -96,9 +96,15 @@ export const Evento    // guide's: titulo nullable, data z.iso.date().nullable()
 export function hoje(agora: Date, fuso: string): string;          // "YYYY-MM-DD" in fuso (guide body)
 export function calendario(agora: Date, fuso: string): string;    // 15 lines, guide body/format
 export function calcularFim(inicio: string, minutos: number): string; // MOVED here from agenda.ts; guide body
+export function proximoDiaCitado(frase: string, agora: Date, fuso: string): string | null; // NEW: weekday date computed by code
 ```
 Both parameters required (callers pass `new Date(), config.timezone`). Line format (asserted):
 `YYYY-MM-DD <weekday pt-BR long>` + `" (hoje)"` / `" (amanhã)"` / `" (ontem)"` for delta 0/+1/−1.
+`proximoDiaCitado` returns the next date after today for the single weekday named in the sentence (accents optional;
+today's weekday means next week). The name counts only at the end, before punctuation, or before a time or `que vem`
+(so `segunda via` is ignored). It returns `null` for two different weekdays or when the sentence gives another date
+(`hoje`, `amanhã`, `daqui`, `semana/mês que vem`, `próxima/outra semana`, `dia N`, `dia primeiro`, `N/N`, `N de <month>`).
+
 `calcularFim` returns `YYYY-MM-DDTHH:MM:SS` without `Z` (wall-clock arithmetic, no time-zone conversion).
 
 ### 4.5 `src/chunk.ts` — pure (CHANGED: bug fix)
@@ -240,7 +246,7 @@ export function limparTitulo(titulo: string | null, frase: string): string | nul
 
 ### 4.15 Other user modules (specified only)
 - `src/login-google.ts` (CLI): checks `credentials.json` first (`carregarCredenciais`), then prints the `ssh -N -L <port>:127.0.0.1:<port> <user>@<vm-ip>` instructions and calls `executarLogin(config.googleOauthPort)`, which prints the authorization URL once it is listening.
-- `src/agenda.ts`: `extrairEvento(frase)` (Evento from schemas, `calendario(new Date(), config.timezone)`, `titulo` passed through `limparTitulo(titulo, frase)`); `criarEvento(titulo, inicio, fim): Promise<string | null | undefined>` using `calendar` from `@googleapis/calendar` with `auth: await carregarCliente()`, pre-set id (`randomUUID` without dashes), `timeZone: config.timezone`; maps `invalid_grant` to `Google authorization expired or revoked (invalid_grant). Delete token.json and run: npm run auth:google` (with `{ cause }`). No interactive login inside the chat.
+- `src/agenda.ts`: `extrairEvento(frase)` (Evento from schemas, `calendario(new Date(), config.timezone)`, `titulo` passed through `limparTitulo(titulo, frase)`, `data` replaced by `proximoDiaCitado` when it is not `null`); `criarEvento(titulo, inicio, fim): Promise<string | null | undefined>` using `calendar` from `@googleapis/calendar` with `auth: await carregarCliente()`, pre-set id (`randomUUID` without dashes), `timeZone: config.timezone`; maps `invalid_grant` to `Google authorization expired or revoked (invalid_grant). Delete token.json and run: npm run auth:google` (with `{ cause }`). No interactive login inside the chat.
 - `src/voz.ts`: `ouvir(terminal)` as guide but paths from `config.whisperBin`/`config.whisperModel`; missing → `Set WHISPER_BIN and WHISPER_MODEL in .env (run scripts/install-whisper.sh)`.
 - `src/main.ts`: guide's loop; when stdin is a terminal, input typed without Enter is discarded before each confirmation; imports `calcularFim` from `./datas.js`; logs `[intent] ...` and `Error: ...`; Portuguese UI kept (`Confirma? (s/N)`, `Salvo.`, `Descartado.`, `Não entendi. Pode reformular?`, etc.).
   Commands (`lerPedidoApagar`) are checked before `classificar`, so `/voz` transcripts are covered. An invalid request logs `[command] apagar: no single valid id` and prints `Para apagar, diga o número de uma anotação por vez, por exemplo: apagar #12. Os números aparecem quando você lista um período.`. A valid one logs `[command] apagar #<id>`; an unknown id prints `Não encontrei a anotação #<id>.` without prompting; otherwise the note is shown and `Apagar a anotação #<id>? (s/N)` is asked. Results: `Apagada.`; `Não encontrei a anotação #<id>; nada foi apagado.` (row gone between showing and `s`); `Nada foi apagado.` (declined, end of input or Ctrl+C at the prompt). Ctrl+C notice during the deletion: `Apagando a anotação confirmada antes de sair… (Ctrl+C de novo encerra sem cancelar: a anotação pode ser apagada mesmo assim; liste o período para conferir)`.
