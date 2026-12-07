@@ -13,6 +13,7 @@ specifics are in local-only notes (`docs/private/`, not in the repo).
 1. **Prompt injection** through documents placed in `knowledge/`. Mitigation: the LLM has no
    tools; code validates all output; side effects need confirmation;
    deletion is never triggered by model output.
+   Text in `knowledge/` can still sway an answer (answering has no side effects).
 2. **Malicious npm dependency** running in the VM. Mitigation: small tree, `npm ci` with a lockfile, VM isolation.
 3. **VM compromise pivoting to the host through Ollama.** Mitigation: the allowlist proxy.
 4. **Ollama vulnerabilities.** History includes CVE-2024-37032 (path traversal via `/api/pull`).

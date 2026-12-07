@@ -66,7 +66,16 @@ Decisions:
   and runs a parameterised query.
 - **Vector** (`buscar` / `perguntar`): the question is embedded, rows are ordered by cosine
   distance, rows above `MAX_DISTANCE` are discarded, and if nothing remains the chat model
-  is not called at all.
+  is not called at all. Notes reach the model with their date, newest first (by `data`,
+  but never later than the day the note was recorded; same date: last recorded first); documents
+  are undated and come after them, by distance. The most current note is marked as such, and a note
+  dated after the day it was recorded is marked as a plan. Known limits: the chat model does not
+  always respect these marks (measured: current state in 2 of 3 answers for two conflicting notes
+  of the same day, 3 of 3 for a plan later blocked; 0 of 3 each without the marks);
+  `atual="sim"` marks one note overall, not one per subject (the order still gives precedence), and
+  its effect when several subjects each have conflicting notes was not measured; only the 5 closest
+  rows by distance are retrieved, so the newest note on a subject can be missed; and nothing defines
+  precedence between a note and a document, so a document can override a note.
 
 ## Trust boundaries
 

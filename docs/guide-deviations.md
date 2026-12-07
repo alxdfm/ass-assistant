@@ -41,6 +41,7 @@ specification of the `src/` modules that the tests assert (see [Spec contract](#
 | Closing the chat | model calls in flight keep running | When stdin is a terminal, Ctrl+C or Ctrl+D cancels model calls (`cancelarChamadas`), never a started transaction, deletion or event creation. While a confirmed side effect runs (`salvar`, including its embedding call, `apagar` or `criarEvento`), it is not cancelled: a notice is printed and the chat exits after it ends; a second Ctrl+C exits at once (the note is not saved; the deletion may or may not have happened; the event may or may not exist). With redirected input, end of input lets the request in progress finish and print its result (a confirmation reached afterwards counts as no) | Quitting is prompt at the keyboard; piped use still gets its answer |
 | Type-ahead at the confirmation | text typed without Enter stays in the line | discarded before each confirmation, including `Apagar a anotação #<id>? (s/N)` | A bare Enter must never confirm a side effect |
 | Deleting notes | not in the guide | `apagar #<id>` is read by code before intent classification, one id per request; the note is shown and deleted only on `s`, with no model call (see [ADR 0005](decisions/0005-deleting-notes-by-number.md)) | The LLM never chooses what is deleted |
+| RAG context | note text without dates | notes carry their date and field labels and are given to the model newest first (never newer than the day recorded; same date: last recorded first), documents undated and last; the prompt states today's date | The model could not tell which of two conflicting notes was current |
 | Ollama timeout error | raw abort error | `Ollama request to <route> timed out after <ms> ms` (original error as `cause`) | Diagnosability |
 
 ## Spec contract
@@ -150,7 +151,9 @@ the model.
 ### 4.10 `src/consultas.ts`
 ```ts
 export async function listarPeriodo(frase: string): Promise<string>;
-export type Fonte = { fonte: string; conteudo: string; distancia: number };
+export type Fonte = {
+  fonte: string; conteudo: string; data: string | null; id: string | null; criadoEm: Date | null; distancia: number;
+};
 export async function buscar(pergunta: string, limite = 5): Promise<Fonte[]>;
 export async function perguntar(pergunta: string): Promise<string>;
 ```
@@ -161,6 +164,25 @@ rows whose `modelo_embedding = config.embedModel`; annotation sources look like 
 chunk sources are the file name. `perguntar` filters `distancia <= config.maxDistance`; none → exactly
 `Não encontrei base para responder.` **without calling the chat model**; otherwise returns
 `<answer>\n\nTrechos consultados:\n[1] <fonte>...`. Specified logs: `[filter] ...`, `[search] ...`.
+Dates (asserted): `data` is `YYYY-MM-DD`, `id` is text and `criadoEm` a `Date` for annotations; all three are `null`
+for chunks. An annotation's `conteudo` is `empresa: … | tarefa: … | status: … | resumo: …`, omitting the labels of null
+fields. `perguntar` orders the relevant rows as follows: notes by effective date descending (`data`, but never later
+than the local date of `criado_em`), then `id` descending; chunks last in distance order. That order is used for both
+the context and the sources list. Context tags are `<trecho n="1" tipo="anotação" data="YYYY-MM-DD">` for a note,
+`<trecho n="2" tipo="plano" previsto="YYYY-MM-DD" registrado="YYYY-MM-DD">` for a note dated after the day it was
+recorded, and `<trecho n="3" tipo="documento">` for a chunk; the first tag also gets `atual="sim"` when it is a note.
+`<trecho` and `</trecho` found inside any content are escaped to `&lt;…`. The system prompt starts with
+`Hoje é <YYYY-MM-DD>.` (configured time zone).
+Specified (not tested): the prompt says that when notes disagree the first one, marked `atual="sim"`, prevails, that a
+`plano` is a forecast and not something that happened, and asks for the date of any note the answer uses (the real chat
+model follows this only part of the time); precedence between a note and a document is not defined; attributes hold
+only code-controlled values; the `[search]` log keeps the distance order.
+Known limit (measured with `qwen3.5:4b`, three phrasings per case): the model does not always respect the precedence.
+Two notes of the same day ("delivered", then "error in production") gave the current state in 2 of 3 answers (0 of 3
+without the `atual`/`plano` markers); a future-dated plan followed by "blocked" in 3 of 3 (0 of 3 without them), one of
+them leading with the forecast date. The sources list under the answer shows the order the code used.
+`atual="sim"` marks one note overall, not one per subject; for the other subjects only the order gives precedence. The
+effect on the real model when several subjects each have conflicting notes was not measured.
 
 ### 4.11 `src/ingest.ts` (CLI, top-level await; CHANGED default folder)
 `tsx src/ingest.ts [folder]`, default folder `knowledge`. Non-recursive; only `*.md`; per file: `dividir` →
