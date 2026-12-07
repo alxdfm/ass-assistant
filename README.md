@@ -9,8 +9,8 @@ that drives the design: **the LLM suggests, the code validates and executes**.
 > **Status**
 > - `src/` is implemented following the [Spec contract](docs/guide-deviations.md#spec-contract).
 >   `npm run verify` and `npm run test:integration` (fake Ollama, throwaway database) cover part
->   of it: `main`, `voz`, `agenda`, `intencao`, `login-google` and the login flow in
->   `autorizacao` have no tests. `eval/run.ts` is not written yet.
+>   of it: `main`, `voz`, `criarEvento` in `agenda`, `intencao`, `login-google` and the login
+>   flow in `autorizacao` have no tests. `eval/run.ts` is not written yet.
 > - The host-side configuration (`host/` kit, nginx proxy, systemd hardening, GPU via
 >   Vulkan) is **untested**: it was written from documentation, without access to the host.
 > - Voice, real models and Google Calendar are untested as well.

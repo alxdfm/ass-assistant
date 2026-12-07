@@ -217,14 +217,35 @@ accents, `exclui 12`, `exclui #12`, `exclui a anotação 12` and `apagar número
 `Remover números duplicados da planilha da Alfa`, `exclui 12 usuários de teste`, `apagar12` and
 `Como apagar o cache do servidor?` give `null`.
 
-### 4.14 Other user modules (specified only)
+### 4.14 `src/titulo.ts` — pure, no imports (NEW)
+```ts
+export function limparTitulo(titulo: string | null, frase: string): string | null; // null = no usable title
+```
+- Why: the local model may repeat the request in the event title (`Marca teste`); cleaning it in code keeps the
+  prompt unchanged. `frase` is the user's sentence: only the verb that opened the request is removed.
+- Request verbs: `marca marque marcar agenda agende agendar cria crie criar coloca coloque colocar adiciona adicione
+  adicionar`. Separator: optional punctuation (`, . : ; ! ? …` or a dash), then whitespace or the end.
+- Matching is case-insensitive, after NFC normalization and trimming of both inputs.
+- Steps:
+  1. `titulo` is `null`: return `null`.
+  2. `frase` must start with a request verb followed by whitespace, `, . : ; ! ? …` or the end.
+  3. The title must start with that same verb form, followed by a separator.
+  4. Nothing is removed if what follows starts with `de da do das dos` (whole word) or `d'`/`d’`.
+  5. Remove once: the verb, then optionally `na agenda`/`na minha agenda`, `um`/`uma`, and `evento`/`compromisso`
+     followed by `de`/`para`, each with its separator.
+  6. Return `null` if no letter or digit remains; otherwise upper-case the first character.
+  If step 2, 3 or 4 does not allow the removal, only step 6 applies.
+- Known limitation: a title that itself opens the sentence with a request verb loses it
+  (`Criar conta no banco amanhã às 10` gives `Conta no banco`). The title is shown before the `s` confirmation.
+
+### 4.15 Other user modules (specified only)
 - `src/login-google.ts` (CLI): checks `credentials.json` first (`carregarCredenciais`), then prints the `ssh -N -L <port>:127.0.0.1:<port> <user>@<vm-ip>` instructions and calls `executarLogin(config.googleOauthPort)`, which prints the authorization URL once it is listening.
-- `src/agenda.ts`: `extrairEvento(frase)` (Evento from schemas, `calendario(new Date(), config.timezone)`); `criarEvento(titulo, inicio, fim): Promise<string | null | undefined>` using `calendar` from `@googleapis/calendar` with `auth: await carregarCliente()`, pre-set id (`randomUUID` without dashes), `timeZone: config.timezone`; maps `invalid_grant` to `Google authorization expired or revoked (invalid_grant). Delete token.json and run: npm run auth:google` (with `{ cause }`). No interactive login inside the chat.
+- `src/agenda.ts`: `extrairEvento(frase)` (Evento from schemas, `calendario(new Date(), config.timezone)`, `titulo` passed through `limparTitulo(titulo, frase)`); `criarEvento(titulo, inicio, fim): Promise<string | null | undefined>` using `calendar` from `@googleapis/calendar` with `auth: await carregarCliente()`, pre-set id (`randomUUID` without dashes), `timeZone: config.timezone`; maps `invalid_grant` to `Google authorization expired or revoked (invalid_grant). Delete token.json and run: npm run auth:google` (with `{ cause }`). No interactive login inside the chat.
 - `src/voz.ts`: `ouvir(terminal)` as guide but paths from `config.whisperBin`/`config.whisperModel`; missing → `Set WHISPER_BIN and WHISPER_MODEL in .env (run scripts/install-whisper.sh)`.
 - `src/main.ts`: guide's loop; when stdin is a terminal, input typed without Enter is discarded before each confirmation; imports `calcularFim` from `./datas.js`; logs `[intent] ...` and `Error: ...`; Portuguese UI kept (`Confirma? (s/N)`, `Salvo.`, `Descartado.`, `Não entendi. Pode reformular?`, etc.).
   Commands (`lerPedidoApagar`) are checked before `classificar`, so `/voz` transcripts are covered. An invalid request logs `[command] apagar: no single valid id` and prints `Para apagar, diga o número de uma anotação por vez, por exemplo: apagar #12. Os números aparecem quando você lista um período.`. A valid one logs `[command] apagar #<id>`; an unknown id prints `Não encontrei a anotação #<id>.` without prompting; otherwise the note is shown and `Apagar a anotação #<id>? (s/N)` is asked. Results: `Apagada.`; `Não encontrei a anotação #<id>; nada foi apagado.` (row gone between showing and `s`); `Nada foi apagado.` (declined, end of input or Ctrl+C at the prompt). Ctrl+C notice during the deletion: `Apagando a anotação confirmada antes de sair… (Ctrl+C de novo encerra sem cancelar: a anotação pode ser apagada mesmo assim; liste o período para conferir)`.
 - `eval/run.ts` (user): guide's code; English output `FAILED "<frase>": expected <x>, got <y>`, `<n>/<m> correct`, sentinel `ERROR`.
 
-### 4.15 Language rule
+### 4.16 Language rule
 English: thrown errors, `console.error` diagnostics, output of dev tools (ingest, eval, auth CLI, scripts).
 Portuguese: chat UI text, LLM prompts (incl. the JSON-correction message), schema/DB enum values, eval phrases, user-facing return strings in `consultas.ts`, command words in `comandos.ts`. Inline comments may be Portuguese.

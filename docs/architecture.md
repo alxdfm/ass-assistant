@@ -32,14 +32,14 @@ by the user with an explicit `s`.
 Full signatures are in the [Spec contract](guide-deviations.md#spec-contract).
 
 Pure modules (no env, no network, no DB; unit-tested): `config-schema`, `schemas`, `datas`,
-`chunk`, `comandos`, and the helpers of `autorizacao` (`lerCredenciais`, `montarUrlAutorizacao`, `validarCallback`).
+`chunk`, `comandos`, `titulo`, and the helpers of `autorizacao` (`lerCredenciais`, `montarUrlAutorizacao`, `validarCallback`).
 
 Impure modules: `config` (eager `parseConfig(process.env)`), `db`, `llm`, `anotacoes`,
 `consultas`, `intencao`, `agenda`, `voz`, `main`, and the CLIs `ingest`, `login-google`.
 
 Dependency direction: CLIs and `main` -> domain modules (`anotacoes`, `consultas`, `agenda`,
 `intencao`) -> `llm` / `db` / `datas` / `schemas` -> `config` -> `config-schema`.
-`main` -> `comandos`, which imports nothing.
+`main` -> `comandos` and `agenda` -> `titulo`; both targets import nothing.
 `datas` and `autorizacao` do not import `config`; callers pass the time zone and port.
 
 ## Data model
