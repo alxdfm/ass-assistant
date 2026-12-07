@@ -11,7 +11,8 @@ specifics are in local-only notes (`docs/private/`, not in the repo).
 ## Threats
 
 1. **Prompt injection** through documents placed in `knowledge/`. Mitigation: the LLM has no
-   tools; code validates all output; side effects need confirmation.
+   tools; code validates all output; side effects need confirmation;
+   deletion is never triggered by model output.
 2. **Malicious npm dependency** running in the VM. Mitigation: small tree, `npm ci` with a lockfile, VM isolation.
 3. **VM compromise pivoting to the host through Ollama.** Mitigation: the allowlist proxy.
 4. **Ollama vulnerabilities.** History includes CVE-2024-37032 (path traversal via `/api/pull`).
@@ -64,6 +65,7 @@ specifics are in local-only notes (`docs/private/`, not in the repo).
 
 The database is not encrypted. Backups are mode 600, written to gitignored `backups/`; store
 them encrypted and off the VM, never commit them. Terminal logs may show filters and source names.
+Deleting a note removes the row; earlier backups in `backups/` still contain it.
 
 ## Residual risks
 

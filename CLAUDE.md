@@ -36,8 +36,8 @@ Host-side configuration is untested.
 - Prefer `Map` over repeated `find`/`filter` on large arrays.
 - No TODO without a linked issue or decision.
 - Language rule: English for thrown errors, `console.error`, dev-tool output (ingest, eval,
-  auth CLI, scripts). Portuguese for chat UI text, LLM prompts, enum/DB values, eval phrases
-  and user-facing return strings in `consultas.ts`.
+  auth CLI, scripts). Portuguese for chat UI text, LLM prompts, enum/DB values, eval phrases,
+  command words and user-facing return strings in `consultas.ts`.
 - Commits: Conventional Commits, English, first line only, no trailers, stage files explicitly.
 
 ## Glossary (identifiers stay in Portuguese)
@@ -47,6 +47,7 @@ Host-side configuration is untested.
 - **trecho**: chunk of an ingested document (table `trechos`).
 - **origem**: source file of a trecho.
 - **intenção**: `anotar | listar_periodo | perguntar | agendar | desconhecida`.
+- **comando**: chat input read by code before intent classification and never sent to the model; today only `apagar #<id>` (deletes one anotação). Not an intenção.
 - **período**: date-range filter `de/ate/empresa`.
 - **fonte**: cited source in an answer.
 - **distância**: pgvector cosine distance (lower = closer); cut-off `MAX_DISTANCE`.
@@ -63,7 +64,7 @@ Host-side configuration is untested.
 - Host scripts: no home-directory references, no `curl | sh`.
 - Only local models: no `cloud` tags (also rejected by `parseConfig`).
 - The LLM never writes SQL or calls Google directly; code validates and executes.
-- Side effects (saving notes, creating events) require an explicit `s` confirmation.
+- Side effects (saving notes, creating events, deleting notes) require an explicit `s` confirmation.
 - Never run `docker compose down -v` on the dev stack (`ass-assistant`); it deletes all notes.
 - Integration tests run only against `assistente_test`.
 - Disk is tight: no automatic `docker prune`.

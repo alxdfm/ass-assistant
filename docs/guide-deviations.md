@@ -38,8 +38,9 @@ specification of the `src/` modules that the tests assert (see [Spec contract](#
 | Postgres | 16 tested | 18 image | Simple SQL, low risk |
 | End of input in the chat | `question()` loop with top-level await | terminal `close` aborts every `question()`; the loop ends, a pending confirmation counts as no, the pool is closed | The guide loop exits with code 13 (unsettled top-level await) on EOF |
 | Login URL | printed by the CLI | printed by `executarLogin` after the callback server is listening; `login-google.ts` prints only the tunnel command | The URL needs the per-login `state` and PKCE challenge |
-| Closing the chat | model calls in flight keep running | When stdin is a terminal, Ctrl+C or Ctrl+D cancels model calls (`cancelarChamadas`), never a started transaction or event creation. While a confirmed side effect runs (`salvar`, including its embedding call, or `criarEvento`), it is not cancelled: a notice is printed and the chat exits after it ends; a second Ctrl+C exits at once (the note is not saved; the event may or may not exist). With redirected input, end of input lets the request in progress finish and print its result (a confirmation reached afterwards counts as no) | Quitting is prompt at the keyboard; piped use still gets its answer |
-| Type-ahead at the confirmation | text typed without Enter stays in the line | discarded before `Confirma? (s/N)` | A bare Enter must never confirm a side effect |
+| Closing the chat | model calls in flight keep running | When stdin is a terminal, Ctrl+C or Ctrl+D cancels model calls (`cancelarChamadas`), never a started transaction, deletion or event creation. While a confirmed side effect runs (`salvar`, including its embedding call, `apagar` or `criarEvento`), it is not cancelled: a notice is printed and the chat exits after it ends; a second Ctrl+C exits at once (the note is not saved; the deletion may or may not have happened; the event may or may not exist). With redirected input, end of input lets the request in progress finish and print its result (a confirmation reached afterwards counts as no) | Quitting is prompt at the keyboard; piped use still gets its answer |
+| Type-ahead at the confirmation | text typed without Enter stays in the line | discarded before each confirmation, including `Apagar a anotação #<id>? (s/N)` | A bare Enter must never confirm a side effect |
+| Deleting notes | not in the guide | `apagar #<id>` is read by code before intent classification, one id per request; the note is shown and deleted only on `s`, with no model call (see [ADR 0005](decisions/0005-deleting-notes-by-number.md)) | The LLM never chooses what is deleted |
 | Ollama timeout error | raw abort error | `Ollama request to <route> timed out after <ms> ms` (original error as `cause`) | Diagnosability |
 
 ## Spec contract
@@ -122,7 +123,7 @@ export function cancelarChamadas(): void;
 - `gerarJson` sends `format` = `z.toJSONSchema(schema)` (an object); on invalid JSON it appends the assistant's text and a Portuguese user correction message (prompt, stays Portuguese) and retries; max `tentativas` calls.
 - Asserted error texts: non-2xx → contains `Ollama request to /api/chat failed with HTTP 500` (route + status; body truncated to 500 chars, asserted: the first 500 characters are kept, the 501st is not); after all attempts → contains `Model did not return valid JSON after 2 attempts`; embedding count mismatch → contains `Ollama returned 1 embeddings for 2 inputs`.
 - Specified log (stderr): `[llm] <ms>ms prompt_tokens=<n> output_tokens=<n>`.
-- Specified (not tested): `cancelarChamadas()` aborts a module-level `AbortController`: model calls in flight and any later ones reject with an `AbortError` (not reported as a timeout). `main` calls it when the terminal closes and stdin is a terminal (Ctrl+C, Ctrl+D), not on end of redirected input, and not while a confirmed side effect (`salvar`, `criarEvento`) is running: it prints a Portuguese notice and lets the action finish; a second Ctrl+C ends the process at once (the note is not saved; the event may or may not exist). It affects model calls only: a `salvar` transaction or a Google `events.insert` already started is never aborted. A network failure throws `Ollama request to <url> failed: <reason>` with the original error as `cause`.
+- Specified (not tested): `cancelarChamadas()` aborts a module-level `AbortController`: model calls in flight and any later ones reject with an `AbortError` (not reported as a timeout). `main` calls it when the terminal closes and stdin is a terminal (Ctrl+C, Ctrl+D), not on end of redirected input, and not while a confirmed side effect (`salvar`, `apagar`, `criarEvento`) is running: it prints a Portuguese notice and lets the action finish; a second Ctrl+C ends the process at once (the note is not saved; the deletion may or may not have happened; the event may or may not exist). It affects model calls only: a `salvar` transaction, an `apagar` statement or a Google `events.insert` already started is never aborted. A network failure throws `Ollama request to <url> failed: <reason>` with the original error as `cause`.
 
 ### 4.8 `src/intencao.ts` (imports `Intencao` from schemas) — `export async function classificar(frase: string): Promise<"anotar"|"listar_periodo"|"perguntar"|"agendar"|"desconhecida">`. Specified, not tested.
 
@@ -130,9 +131,15 @@ export function cancelarChamadas(): void;
 ```ts
 export function extrair(frase: string): Promise<{ anotacoes: Anotacao[] }>;   // system prompt includes calendario(new Date(), config.timezone)
 export async function salvar(anotacoes: Anotacao[], original: string): Promise<void>; // guide: embed first, then one transaction
+export type AnotacaoSalva = Anotacao & { id: string };                        // pg returns bigint as text
+export async function obter(id: number): Promise<AnotacaoSalva | null>;
+export async function apagar(id: number): Promise<boolean>;                   // false when no row had that id
 ```
 Asserted: `extrair`'s system message contains a line with `(hoje)`; `salvar` stores `texto_original = original`
 and `modelo_embedding = config.embedModel` for each row; a DB error on any row rolls back all rows.
+`obter` returns `{ id, data, empresa, tarefa, status, resumo }` (`id` as text) or `null`; `apagar` deletes only
+that row and returns `true`, or `false` and deletes nothing for an unknown id; neither touches `trechos` or calls
+the model.
 
 ### 4.10 `src/consultas.ts`
 ```ts
@@ -183,13 +190,41 @@ is missing and a message pointing to `docs/runbooks/google-calendar.md` when `cr
 5-minute timeout `Timed out waiting for the Google callback`, `getToken({ code, codeVerifier, redirect_uri })`,
 writes `token.json` then `chmod 0o600` explicitly, warns if no `refresh_token`, closes the server.
 
-### 4.13 Other user modules (specified only)
+### 4.13 `src/comandos.ts` — pure (NEW)
+```ts
+export type PedidoApagar = { tipo: "apagar"; id: number } | { tipo: "invalido" };
+export function lerPedidoApagar(frase: string): PedidoApagar | null; // null = not a delete request
+```
+- Normalization: NFC, lower case, runs of whitespace collapsed to one space, trimmed, trailing `.`, `!`, `?` removed.
+- Verbs: `apagar apaga apague excluir exclui exclua remover remove remova deletar deleta delete`. Past forms are
+  excluded on purpose.
+- Grammar (the whole input; optional leading `/`): verb, optional `a`, optional `anotação`/`nota`, optional
+  `nº`/`número`, optional `#`, then 1 to 15 digits. Accents in `anotação` and `número` are optional.
+- Outcomes:
+  1. `{ tipo: "apagar", id }` (`id` is a number): the grammar matches.
+  2. `{ tipo: "invalido" }`: the input is only a verb; or it starts with a verb (as a whole word) and either the verb
+     is followed (optionally after `a`/`as` and then `nota`/`notas`) by `#`, `nº`, `número` (as a whole word) or a
+     digit, or the input contains `anotaç`/`anotac`. Exception, for `exclui` only (also the past tense typed without
+     the accent): a bare digit (no `nota`, `#`, `nº` or `número` before it) followed by words does not count.
+  3. `null`: anything else; it goes to `classificar`.
+
+Asserted: `apagar 12`, `/apagar 12`, `apague anotação nº 12`, `Apagar a anotação 12.`, `apagar #012` and decomposed
+accents, `exclui 12`, `exclui #12`, `exclui a anotação 12` and `apagar número12` give the id; `apagar`,
+`apagar a última anotação`, `apagar #12 e #13`, `apagar a anotação 12 da Alfa`, `Apague a nota 12, por favor`,
+`apagar a nota 12 da Alfa`, `apagar notas 12 e 13`, `apagar as notas 12 e 13`, `exclui a nota 12 da Alfa`,
+`exclui #12 e #13`, `Remover 2 usuários na Beta` and a 16-digit number are invalid; `Apaguei os logs antigos da Alfa`,
+`Deletei as anotações antigas`, `apagar o cache`, `apagar a nota de ontem`, `apagar a nota fiscal 12`, `apaga o 12`,
+`Remover números duplicados da planilha da Alfa`, `exclui 12 usuários de teste`, `apagar12` and
+`Como apagar o cache do servidor?` give `null`.
+
+### 4.14 Other user modules (specified only)
 - `src/login-google.ts` (CLI): checks `credentials.json` first (`carregarCredenciais`), then prints the `ssh -N -L <port>:127.0.0.1:<port> <user>@<vm-ip>` instructions and calls `executarLogin(config.googleOauthPort)`, which prints the authorization URL once it is listening.
 - `src/agenda.ts`: `extrairEvento(frase)` (Evento from schemas, `calendario(new Date(), config.timezone)`); `criarEvento(titulo, inicio, fim): Promise<string | null | undefined>` using `calendar` from `@googleapis/calendar` with `auth: await carregarCliente()`, pre-set id (`randomUUID` without dashes), `timeZone: config.timezone`; maps `invalid_grant` to `Google authorization expired or revoked (invalid_grant). Delete token.json and run: npm run auth:google` (with `{ cause }`). No interactive login inside the chat.
 - `src/voz.ts`: `ouvir(terminal)` as guide but paths from `config.whisperBin`/`config.whisperModel`; missing → `Set WHISPER_BIN and WHISPER_MODEL in .env (run scripts/install-whisper.sh)`.
 - `src/main.ts`: guide's loop; when stdin is a terminal, input typed without Enter is discarded before each confirmation; imports `calcularFim` from `./datas.js`; logs `[intent] ...` and `Error: ...`; Portuguese UI kept (`Confirma? (s/N)`, `Salvo.`, `Descartado.`, `Não entendi. Pode reformular?`, etc.).
+  Commands (`lerPedidoApagar`) are checked before `classificar`, so `/voz` transcripts are covered. An invalid request logs `[command] apagar: no single valid id` and prints `Para apagar, diga o número de uma anotação por vez, por exemplo: apagar #12. Os números aparecem quando você lista um período.`. A valid one logs `[command] apagar #<id>`; an unknown id prints `Não encontrei a anotação #<id>.` without prompting; otherwise the note is shown and `Apagar a anotação #<id>? (s/N)` is asked. Results: `Apagada.`; `Não encontrei a anotação #<id>; nada foi apagado.` (row gone between showing and `s`); `Nada foi apagado.` (declined, end of input or Ctrl+C at the prompt). Ctrl+C notice during the deletion: `Apagando a anotação confirmada antes de sair… (Ctrl+C de novo encerra sem cancelar: a anotação pode ser apagada mesmo assim; liste o período para conferir)`.
 - `eval/run.ts` (user): guide's code; English output `FAILED "<frase>": expected <x>, got <y>`, `<n>/<m> correct`, sentinel `ERROR`.
 
-### 4.14 Language rule
+### 4.15 Language rule
 English: thrown errors, `console.error` diagnostics, output of dev tools (ingest, eval, auth CLI, scripts).
-Portuguese: chat UI text, LLM prompts (incl. the JSON-correction message), schema/DB enum values, eval phrases, user-facing return strings in `consultas.ts`. Inline comments may be Portuguese.
+Portuguese: chat UI text, LLM prompts (incl. the JSON-correction message), schema/DB enum values, eval phrases, user-facing return strings in `consultas.ts`, command words in `comandos.ts`. Inline comments may be Portuguese.

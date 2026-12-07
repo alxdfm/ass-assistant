@@ -43,6 +43,7 @@ runs there and everything else stays in the VM. See
 3. **Google Calendar** (optional): [docs/runbooks/google-calendar.md](docs/runbooks/google-calendar.md).
 4. `npm run verify`, then `npm run ingest` and `npm run chat`. `npm run eval` works only after
    you write `eval/run.ts`.
+   In the chat, `apagar #<id>` deletes one note after confirmation (ids appear when you list a period).
 
 ## npm commands
 
@@ -108,6 +109,6 @@ docs/private/               local-only notes (gitignored, not in the repo)
 - [docs/security.md](docs/security.md) - threats and controls
 - [docs/troubleshooting.md](docs/troubleshooting.md)
 - [docs/guide-deviations.md](docs/guide-deviations.md) - deviations and the spec contract
-- [docs/decisions/](docs/decisions/0000-template.md) - ADRs 0001-0004
+- [docs/decisions/](docs/decisions/0000-template.md) - ADRs 0001-0005
 - [docs/runbooks/](docs/runbooks/host-setup.md) - host, VM and Google runbooks
 - [CLAUDE.md](CLAUDE.md) - instructions for coding agents
