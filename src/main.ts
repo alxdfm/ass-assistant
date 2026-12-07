@@ -1,7 +1,9 @@
 import { createInterface } from "node:readline/promises";
 import { setTimeout as esperar } from "node:timers/promises";
 import { criarEvento, extrairEvento } from "./agenda.js";
-import { extrair, salvar } from "./anotacoes.js";
+import { apagar, extrair, obter, salvar } from "./anotacoes.js";
+import { lerPedidoApagar } from "./comandos.js";
+import type { PedidoApagar } from "./comandos.js";
 import { config } from "./config.js";
 import { listarPeriodo, perguntar } from "./consultas.js";
 import { calcularFim } from "./datas.js";
@@ -50,10 +52,10 @@ async function limparLinhaPendente(): Promise<void> {
   terminal.write(null, { ctrl: true, name: "u" });
 }
 
-async function confirmar(): Promise<boolean> {
+async function confirmar(pergunta = "Confirma? (s/N) "): Promise<boolean> {
   await limparLinhaPendente();
   try {
-    return (await terminal.question("Confirma? (s/N) ", { signal })).trim().toLowerCase() === "s";
+    return (await terminal.question(pergunta, { signal })).trim().toLowerCase() === "s";
   } catch (erro) {
     if (foiCancelado(erro)) return false; // sem "s" explícito, nada acontece
     throw erro;
@@ -69,7 +71,34 @@ async function concluirConfirmado<T>(aviso: string, efeito: () => Promise<T>): P
   }
 }
 
+async function tratarApagar(pedido: PedidoApagar) {
+  if (pedido.tipo === "invalido") {
+    console.error("[command] apagar: no single valid id");
+    console.log(
+      "Para apagar, diga o número de uma anotação por vez, por exemplo: apagar #12. Os números aparecem quando você lista um período.",
+    );
+    return;
+  }
+  const { id } = pedido;
+  console.error("[command] apagar", `#${id}`);
+  const anotacao = await obter(id);
+  if (!anotacao) {
+    console.log(`Não encontrei a anotação #${id}.`);
+    return;
+  }
+  console.table([anotacao]);
+  if (await confirmar(`Apagar a anotação #${id}? (s/N) `)) {
+    const apagada = await concluirConfirmado(
+      "Apagando a anotação confirmada antes de sair… (Ctrl+C de novo encerra sem cancelar: a anotação pode ser apagada mesmo assim; liste o período para conferir)",
+      () => apagar(id),
+    );
+    console.log(apagada ? "Apagada." : `Não encontrei a anotação #${id}; nada foi apagado.`);
+  } else console.log("Nada foi apagado.");
+}
+
 async function processar(frase: string) {
+  const pedido = lerPedidoApagar(frase);
+  if (pedido) return tratarApagar(pedido);
   const intencao = await classificar(frase);
   console.error("[intent]", intencao);
   switch (intencao) {

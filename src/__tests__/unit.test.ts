@@ -451,3 +451,110 @@ describe("autorizacao (src/autorizacao.ts)", () => {
     );
   });
 });
+
+// ------------------------------------------------------------------- comandos
+
+describe("comandos (src/comandos.ts)", () => {
+  let m: typeof import("../comandos.js");
+  before(async () => {
+    m = await import("../comandos.js");
+  });
+
+  const aceitas: [string, number][] = [
+    ["apagar 12", 12],
+    ["apagar #12", 12],
+    ["Apagar a anotação 12", 12],
+    ["apaga a anotação #12", 12],
+    ["apague anotação nº 12", 12],
+    ["excluir a anotação número 12", 12],
+    ["Apagar a anotação 12.", 12],
+    ["Apagar a anotação 12?", 12],
+    ["  APAGAR   #12  ", 12],
+    ["remover 12!", 12],
+    ["/apagar 12", 12],
+    ["apagar anotacao 12", 12],
+    ["apaga a 12", 12],
+    ["apagar a nota 12", 12],
+    ["apagar nº12", 12],
+    ["apagar #012", 12],
+    ["deletar #7", 7],
+    ["exclui 12", 12],
+    ["exclui #12", 12],
+    ["exclui a anotação 12", 12],
+    ["apagar número12", 12],
+  ];
+  for (const [frase, id] of aceitas) {
+    it(`reads the id from ${JSON.stringify(frase)}`, () => {
+      const pedido = m.lerPedidoApagar(frase);
+      assert.deepEqual(pedido, { tipo: "apagar", id });
+      assert.ok(pedido?.tipo === "apagar");
+      assert.equal(typeof pedido.id, "number");
+    });
+  }
+
+  it("accepts decomposed (NFD) accents", () => {
+    const frase = "apagar a anotação 12".normalize("NFD");
+    assert.notEqual(frase, frase.normalize("NFC"), "the input must really be decomposed");
+    assert.deepEqual(m.lerPedidoApagar(frase), { tipo: "apagar", id: 12 });
+  });
+
+  const invalidas = [
+    "apagar",
+    "apagar a anotação de ontem",
+    "apagar a última anotação",
+    "apagar #12 e #13",
+    "apagar 12, 13",
+    "apagar 12 13",
+    "apagar anotações 12 e 13",
+    "apagar #",
+    "apagar #abc",
+    "apagar a anotação doze",
+    "apagar 1234567890123456",
+    "apagar 12 da Alfa",
+    "apagar a anotação 12 da Alfa",
+    "Apague a nota 12, por favor",
+    "apagar a nota 12 da Alfa",
+    "apagar notas 12 e 13",
+    "apagar as notas 12 e 13",
+    "exclui a nota 12 da Alfa",
+    "exclui #12 e #13",
+    "exclui 12, 13",
+    "Remover 2 usuários na Beta",
+    "apagar número 12 da Alfa",
+  ];
+  for (const frase of invalidas) {
+    it(`rejects ${JSON.stringify(frase)} as an invalid delete request`, () => {
+      assert.deepEqual(m.lerPedidoApagar(frase), { tipo: "invalido" });
+    });
+  }
+
+  const outras = [
+    "",
+    "Apaguei os logs antigos da Alfa",
+    "Hoje terminei o relatório da Alfa",
+    "O que eu fiz ontem?",
+    "Como apagar o cache do servidor?",
+    "Na Alfa apagar 12 registros",
+    "Marca dentista amanhã às 15",
+    "apagar o cache",
+    "Exclui o usuário de teste na Beta",
+    "apagar a nota de ontem",
+    "apagar a nota fiscal 12",
+    "apaga o 12",
+    "Remover números duplicados da planilha da Alfa",
+    "exclui 12 usuários de teste",
+    "Exclui 2.000 registros antigos",
+    "apagar12",
+    "sair",
+    "/voz",
+    // formas no passado que começam como um verbo da lista
+    "Deletei as anotações antigas",
+    "Removeu a anotação do mural",
+    "Excluiu 12 usuários de teste",
+  ];
+  for (const frase of outras) {
+    it(`ignores ${JSON.stringify(frase)}`, () => {
+      assert.equal(m.lerPedidoApagar(frase), null);
+    });
+  }
+});
