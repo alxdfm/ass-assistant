@@ -39,14 +39,14 @@ names are not verified (known gap).
 
 The spec is in [guide-deviations](../guide-deviations.md#spec-contract). Run `npm run verify`.
 For DB/LLM changes also run `npm run test:integration` (uses a throwaway database on port 5434
-and a fake Ollama). `eval/run.ts` is yours to write.
+and a fake Ollama).
 
 ## 7. Using it
 
 - `npm run ingest [folder]`: put fictitious `.md` files in `knowledge/` first. Emptying a file and
   ingesting again removes its chunks; deleting a file does not: its chunks stay until you run
   `DELETE FROM trechos WHERE origem = '<file name>'` (`npm run db:psql`).
-- `npm run eval` (after writing `eval/run.ts`): compares intents with `eval/casos.json`.
+- `npm run eval`: compares the real chat model's intents with `eval/casos.json`; prints `FAILED …` per miss and `<n>/<m> correct`, exits non-zero on any miss.
 - `npm run chat`, with this manual script (no sensitive data):
   1. A report mentioning two companies in one sentence: check that two notes are proposed, then confirm with `s`.
   2. `O que eu fiz hoje?`

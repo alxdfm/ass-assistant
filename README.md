@@ -8,12 +8,13 @@ that drives the design: **the LLM suggests, the code validates and executes**.
 
 > **Status**
 > - `src/` is implemented following the [Spec contract](docs/guide-deviations.md#spec-contract).
->   `npm run verify` and `npm run test:integration` (fake Ollama, throwaway database) cover part
->   of it: `main`, `voz`, `criarEvento` in `agenda`, `intencao`, `login-google` and the login
->   flow in `autorizacao` have no tests. `eval/run.ts` is not written yet.
+>   `npm run verify` and `npm run test:integration` (fake Ollama, throwaway database, stubbed Google
+>   client) cover most of `src/`. Behaviour the Spec contract marks "Specified (not tested)" (for example `cancelarChamadas` and the `ingest` edge cases) is not asserted. Also not covered: `login-google`, voice recording and transcription in
+>   `voz` (only its missing-configuration error is tested), and the keyboard-only behaviour of
+>   `main` (Ctrl+C, Ctrl+D, discarding type-ahead; the tests use redirected input).
 > - The host-side configuration (`host/` kit, nginx proxy, systemd hardening, GPU via
 >   Vulkan) is **untested**: it was written from documentation, without access to the host.
-> - Voice, real models and Google Calendar are untested as well.
+> - Voice, real models and the real Google services are untested as well.
 
 ## Topology (hybrid)
 
@@ -41,8 +42,8 @@ runs there and everything else stays in the VM. See
 2. **VM**: follow [docs/runbooks/vm-setup.md](docs/runbooks/vm-setup.md)
    (`scripts/setup-system.sh`, `scripts/bootstrap.sh`, `npm run proxy:check`, whisper).
 3. **Google Calendar** (optional): [docs/runbooks/google-calendar.md](docs/runbooks/google-calendar.md).
-4. `npm run verify`, then `npm run ingest` and `npm run chat`. `npm run eval` works only after
-   you write `eval/run.ts`.
+4. `npm run verify`, then `npm run ingest` and `npm run chat`. `npm run eval` measures intent
+   classification with the real chat model (`eval/casos.json`).
    In the chat, `apagar #<id>` deletes one note after confirmation (ids appear when you list a period).
 
 ## npm commands
@@ -51,7 +52,7 @@ runs there and everything else stays in the VM. See
 |---|---|
 | `npm run chat` | Interactive assistant (`src/main.ts`) |
 | `npm run ingest` | Ingest `knowledge/*.md` into `trechos` |
-| `npm run eval` | Intent evaluation (`eval/run.ts`, to be written by you) |
+| `npm run eval` | Intent evaluation with the real chat model (`eval/casos.json`); non-zero exit on any miss |
 | `npm run auth:google` | One-time Google OAuth login (loopback + SSH tunnel) |
 | `npm run check` | `tsc --noEmit` |
 | `npm test` | Unit tests (`node:test` via `tsx`) |
@@ -95,6 +96,7 @@ Host kit (`host/`, copied to the host, reviewed, then run by you; `01`-`05` hono
 sql/001_init.sql            schema (runs only on an empty volume)
 src/                        app modules + src/__tests__/ (the spec)
 eval/casos.json             evaluation phrases
+eval/run.ts                 intent evaluation (npm run eval)
 knowledge/                  RAG input (gitignored except .gitkeep)
 scripts/                    VM-side scripts
 host/                       host kit (never executed by agents)

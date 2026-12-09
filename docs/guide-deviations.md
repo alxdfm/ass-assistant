@@ -28,13 +28,13 @@ specification of the `src/` modules that the tests assert (see [Spec contract](#
 | Language | Portuguese everywhere | docs, errors, logs and dev-tool output in English; chat UI, LLM prompts, enum values and eval phrases stay Portuguese | Product text is data, not docs |
 | Compose | `pg18-trixie`, fixed password | pinned `pgvector/pgvector:0.8.7-pg18-trixie`, generated password from `.env`, TCP healthcheck, explicit project name `ass-assistant`, separate `docker-compose.test.yml` on tmpfs (port 5434) | Reproducibility and safe integration tests |
 | tsconfig | basic strict | adds `noUncheckedIndexedAccess`, `verbatimModuleSyntax`, `isolatedModules` | Stricter; the guide code already complies |
-| Tests | none | `src/__tests__/unit.test.ts`, `integration.test.ts`, `fake-ollama.ts` | Tests-first scaffold, see [ADR 0004](decisions/0004-testing-strategy.md) |
+| Tests | none | `src/__tests__/unit.test.ts`, `integration.test.ts`, `fake-ollama.ts`, `pasta-temporaria.ts` | Tests-first scaffold, see [ADR 0004](decisions/0004-testing-strategy.md) |
 | Scripts | manual commands | `scripts/` (VM) and `host/` (host kit) | Repeatable setup; host kit is never run by agents |
 | `.gitignore` | minimal | also ignores `.env*`, Google files (`credentials.json`, `client_secret*.json`, `token.json`), `backups/`, `knowledge/*`, `*.wav`, `docs/private/` | Public repo |
 | whisper.cpp | latest | pinned to `v1.9.6`, model `small` | Reproducibility |
 | Backups | `pg_dump > backup.sql` | `pg_dump -Fc` into `backups/` (mode 600, dir 700) | Validated, restorable, off-repo |
 | Eval | one appointment phrase with a work-specific wording | replaced by `Marca dentista amanhã às 15` | Neutral example for a public repo |
-| `eval/run.ts` | provided | left to the user, English output | It is guide step 8 code |
+| `eval/run.ts` | provided | English output; `eval/casos.json` validated against `Intencao`; reason for each `ERROR` on stderr; exit 1 on any miss (the validation path is specified, not tested) | Fails loudly in scripts and when the model is down |
 | Postgres | 16 tested | 18 image | Simple SQL, low risk |
 | End of input in the chat | `question()` loop with top-level await | terminal `close` aborts every `question()`; the loop ends, a pending confirmation counts as no, the pool is closed | The guide loop exits with code 13 (unsettled top-level await) on EOF |
 | Login URL | printed by the CLI | printed by `executarLogin` after the callback server is listening; `login-google.ts` prints only the tunnel command | The URL needs the per-login `state` and PKCE challenge |
@@ -47,7 +47,8 @@ specification of the `src/` modules that the tests assert (see [Spec contract](#
 ## Spec contract
 
 All modules are ESM TypeScript under `src/`, imported with `.js` specifiers (NodeNext). "Asserted" = a test
-checks it; "Specified" = documented, not tested. Error-text assertions use regexes on the quoted fragment.
+checks it; "Specified" = documented, not tested. Error-text assertions use regexes on the quoted fragment for third-party or variable text; exact messages are
+allowed where the text is this project's own wording.
 
 ### 4.1 `src/config-schema.ts` — pure, no side effects, does not read `process.env` (NEW vs guide)
 ```ts
@@ -132,7 +133,8 @@ export function cancelarChamadas(): void;
 - Specified log (stderr): `[llm] <ms>ms prompt_tokens=<n> output_tokens=<n>`.
 - Specified (not tested): `cancelarChamadas()` aborts a module-level `AbortController`: model calls in flight and any later ones reject with an `AbortError` (not reported as a timeout). `main` calls it when the terminal closes and stdin is a terminal (Ctrl+C, Ctrl+D), not on end of redirected input, and not while a confirmed side effect (`salvar`, `apagar`, `criarEvento`) is running: it prints a Portuguese notice and lets the action finish; a second Ctrl+C ends the process at once (the note is not saved; the deletion may or may not have happened; the event may or may not exist). It affects model calls only: a `salvar` transaction, an `apagar` statement or a Google `events.insert` already started is never aborted. A network failure throws `Ollama request to <url> failed: <reason>` with the original error as `cause`.
 
-### 4.8 `src/intencao.ts` (imports `Intencao` from schemas) — `export async function classificar(frase: string): Promise<"anotar"|"listar_periodo"|"perguntar"|"agendar"|"desconhecida">`. Specified, not tested.
+### 4.8 `src/intencao.ts` (imports `Intencao` from schemas) — `export async function classificar(frase: string): Promise<"anotar"|"listar_periodo"|"perguntar"|"agendar"|"desconhecida">`.
+Asserted (integration, fake Ollama): for each of the five values, `classificar` returns it after exactly one `/api/chat` call and no `/api/embed`; `messages[1].content` is the phrase; `format.properties.intencao.enum` lists the five values; invalid JSON, or a value outside the enum (`apagar`), is retried once with the assistant's text and a `JSON inválido…` message appended (four messages); two invalid answers reject with `Model did not return valid JSON after 2 attempts`.
 
 ### 4.9 `src/anotacoes.ts`
 ```ts
@@ -211,12 +213,12 @@ Asserted:
 - `lerCredenciais`: accepts `{ installed: { client_id, client_secret, ... } }`; anything else (`{ web: ... }`, `{}`, a string) throws with message containing `Desktop app`.
 - `montarUrlAutorizacao`: returns a `https://accounts.google.com/...` URL whose query has `client_id`, `redirect_uri=http://127.0.0.1:<porta>`, `response_type=code`, `access_type=offline`, `prompt=consent`, `code_challenge=<desafioPkce>`, `code_challenge_method=S256`, `state=<estado>`, and `scope` containing the calendar.events scope; the client secret never appears in the URL. (Use `new OAuth2Client({ clientId, clientSecret, redirectUri })` + `generateAuthUrl` with `CodeChallengeMethod.S256`.)
 - `validarCallback` (checks in this order): `error` param → throws containing `Authorization rejected by Google: <error>`; `state` ≠ expected → throws containing `OAuth state mismatch`; no `code` → throws containing `without authorization code`; else returns the code.
-Specified (not tested): `carregarCliente` throws `Google token not found. Run: npm run auth:google` when `token.json`
-is missing and a message pointing to `docs/runbooks/google-calendar.md` when `credentials.json` is missing;
-`executarLogin`: state = `randomBytes(16).toString("hex")`, PKCE via `generateCodeVerifierAsync()`,
-`http.createServer` bound to `127.0.0.1:<porta>`, handles only `GET /` with `code`/`error`/`state` (else 404),
-5-minute timeout `Timed out waiting for the Google callback`, `getToken({ code, codeVerifier, redirect_uri })`,
-writes `token.json` then `chmod 0o600` explicitly, warns if no `refresh_token`, closes the server.
+Asserted (unit; temporary working directory with fake credentials, `OAuth2Client.prototype.getToken` mocked, callbacks sent to `127.0.0.1`):
+- `carregarCliente`: loads the token into the client; missing `token.json` → `Google token not found. Run: npm run auth:google`; missing `credentials.json` → `credentials.json not found. See docs/runbooks/google-calendar.md`; invalid JSON → `token.json is not valid JSON` without the file content.
+- `executarLogin`: state matches `/^[0-9a-f]{32}$/`; the printed URL's `code_challenge` is the SHA-256 (base64url) of the `codeVerifier` passed to `getToken` together with the code and `redirect_uri`; only `GET /` with `code`/`error`/`state` is handled (`/favicon.ico` and `POST` → 404 `Not found`); success → 200 `Authorization complete. You can close this tab.`, `token.json` written with mode 600 even over an older 644 file, `Saved token.json (mode 600).` logged, server closed; state mismatch → 400 `Authorization failed. See the terminal for details.`, rejection `OAuth state mismatch`, no `getToken`, no `token.json`; `error=access_denied` → rejection `Authorization rejected by Google: access_denied`; occupied port → `Port <n> on 127.0.0.1 is already in use`; missing `credentials.json` → runbook message and the port stays free; 5-minute timeout → `Timed out waiting for the Google callback` and the server is closed; no `refresh_token` → `console.warn` mentioning it.
+
+Specified (not tested): the callback server is bound only to `127.0.0.1` (the tests reach it over loopback but do not
+prove it is unreachable from other interfaces).
 
 ### 4.13 `src/comandos.ts` — pure (NEW)
 ```ts
@@ -266,13 +268,18 @@ export function limparTitulo(titulo: string | null, frase: string): string | nul
 - Known limitation: a title that itself opens the sentence with a request verb loses it
   (`Criar conta no banco amanhã às 10` gives `Conta no banco`). The title is shown before the `s` confirmation.
 
-### 4.15 Other user modules (specified only)
-- `src/login-google.ts` (CLI): checks `credentials.json` first (`carregarCredenciais`), then prints the `ssh -N -L <port>:127.0.0.1:<port> <user>@<vm-ip>` instructions and calls `executarLogin(config.googleOauthPort)`, which prints the authorization URL once it is listening.
+### 4.15 Other user modules (asserted and specified)
+- `src/login-google.ts` (CLI, not tested): checks `credentials.json` first (`carregarCredenciais`), then prints the `ssh -N -L <port>:127.0.0.1:<port> <user>@<vm-ip>` instructions and calls `executarLogin(config.googleOauthPort)`, which prints the authorization URL once it is listening.
 - `src/agenda.ts`: `extrairEvento(frase)` (Evento from schemas, `calendario(new Date(), config.timezone)`, `titulo` passed through `limparTitulo(titulo, frase)`, `data` replaced by `proximoDiaCitado` when it is not `null`); `criarEvento(titulo, inicio, fim): Promise<string | null | undefined>` using `calendar` from `@googleapis/calendar` with `auth: await carregarCliente()`, pre-set id (`randomUUID` without dashes), `timeZone: config.timezone`; maps `invalid_grant` to `Google authorization expired or revoked (invalid_grant). Delete token.json and run: npm run auth:google` (with `{ cause }`). No interactive login inside the chat.
-- `src/voz.ts`: `ouvir(terminal)` as guide but paths from `config.whisperBin`/`config.whisperModel`; missing → `Set WHISPER_BIN and WHISPER_MODEL in .env (run scripts/install-whisper.sh)`.
+  Asserted (integration; temporary working directory with fake credentials, `OAuth2Client.prototype.request` mocked, no network): `criarEvento` returns the `htmlLink`; one `POST https://www.googleapis.com/calendar/v3/calendars/primary/events` whose body is `{ id, summary, start: { dateTime, timeZone }, end: { dateTime, timeZone } }` with `id` matching `/^[0-9a-f]{32}$/` and different on each call; the client carries the token from `token.json`; `invalid_grant` (in `response.data.error` or in the message) → the re-login message with the original error as `cause`; any other error is rethrown unchanged; missing `token.json` → `Google token not found…` and no request.
+- `src/voz.ts`: `ouvir(terminal)` as guide but paths from `config.whisperBin`/`config.whisperModel`; missing → `Set WHISPER_BIN and WHISPER_MODEL in .env (run scripts/install-whisper.sh)`. Asserted only the missing-configuration message (through `main`'s `/voz`); recording and transcription are not tested.
 - `src/main.ts`: guide's loop; when stdin is a terminal, input typed without Enter is discarded before each confirmation; imports `calcularFim` from `./datas.js`; logs `[intent] ...` and `Error: ...`; Portuguese UI kept (`Confirma? (s/N)`, `Salvo.`, `Descartado.`, `Não entendi. Pode reformular?`, etc.).
   Commands (`lerPedidoApagar`) are checked before `classificar`, so `/voz` transcripts are covered. An invalid request logs `[command] apagar: no single valid id` and prints `Para apagar, diga o número de uma anotação por vez, por exemplo: apagar #12. Os números aparecem quando você lista um período.`. A valid one logs `[command] apagar #<id>`; an unknown id prints `Não encontrei a anotação #<id>.` without prompting; otherwise the note is shown and `Apagar a anotação #<id>? (s/N)` is asked. Results: `Apagada.`; `Não encontrei a anotação #<id>; nada foi apagado.` (row gone between showing and `s`); `Nada foi apagado.` (declined, end of input or Ctrl+C at the prompt). Ctrl+C notice during the deletion: `Apagando a anotação confirmada antes de sair… (Ctrl+C de novo encerra sem cancelar: a anotação pode ser apagada mesmo assim; liste o período para conferir)`.
-- `eval/run.ts` (user): guide's code; English output `FAILED "<frase>": expected <x>, got <y>`, `<n>/<m> correct`, sentinel `ERROR`.
+  Asserted (integration; `main.ts` as a child process with redirected stdin, fake Ollama, test database, in a folder with no Google files): `anotar` + `s` saves one row with `texto_original` = the phrase (stderr has `[intent] anotar`), `n`, a bare Enter and end of input at `Confirma? (s/N) ` print `Descartado.` and save nothing; an answer typed ahead with redirected input is not taken as the confirmation; a request in progress finishes when input ends; `agendar` shows the table (title, start, end, time zone) and only after `s` calls `criarEvento` (which fails with `Error: credentials.json not found…` and no `Criado:`), `n` never touches Google, a missing time prints `Faltou informação. Repita o pedido completo: o quê, dia e hora.`; `apagar #<id>` with `s` deletes only that note without calling the model, `n` or end of input prints `Nada foi apagado.`, a row removed before `s` prints `Não encontrei a anotação #<id>; nada foi apagado.`, an unknown id prints `Não encontrei a anotação #<id>.` without a prompt, an invalid request prints the help text; a model error prints `Error: …` and the prompt returns; `desconhecida` prints `Não entendi. Pode reformular?`; `/voz` without configuration prints the `Set WHISPER_BIN…` error; `sair` exits 0.
+  Not tested: terminal (TTY) behaviour (Ctrl+C and Ctrl+D cancelling, the side-effect notice, discarding type-ahead), `voz` recording, `login-google`.
+- `eval/run.ts`: validates `eval/casos.json` (`{ frase, esperado }[]`, `esperado` one of the five intents; otherwise stderr `Invalid eval/casos.json: …` and exit 1); runs the cases in order with `classificar`; English output `FAILED "<frase>": expected <x>, got <y>` per miss, then `<n>/<m> correct`; a failing call prints `Error classifying "<frase>": <reason>` on stderr and counts as `ERROR`; exit 1 on any miss.
+  Asserted (integration, fake Ollama): the exact stdout and exit code 1 with one `ERROR` and one wrong intent, and `<m>/<m> correct` with exit 0 when all match.
+  Specified (not tested): the `Invalid eval/casos.json: …` validation path (exit 1, no model call).
 
 ### 4.16 Language rule
 English: thrown errors, `console.error` diagnostics, output of dev tools (ingest, eval, auth CLI, scripts).

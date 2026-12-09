@@ -1,6 +1,6 @@
 # Google Calendar runbook
 
-> Untested. See [ADR 0003](../decisions/0003-headless-google-oauth.md) for the design.
+> Untested against Google (automated tests stub the Google client). See [ADR 0003](../decisions/0003-headless-google-oauth.md) for the design.
 
 ## 1. Google Cloud console (in your host browser)
 

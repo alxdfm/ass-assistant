@@ -33,6 +33,11 @@ Accepted
 Note (2026-12-04): `src/` is now implemented against the spec. The progressive-red phase is over
 and all suites are expected to stay green.
 
+Note (2026-12-09): tests never call Google. `criarEvento` and `executarLogin` run in a temporary working
+directory with fake `credentials.json`/`token.json`, with `OAuth2Client.prototype.request`/`getToken`
+replaced by `node:test` mocks (no `src/` seam). `main` and `eval/run.ts` run as child processes against
+the fake Ollama; `main` runs in a directory without Google files.
+
 ## Date
 
 2026-11-26
