@@ -73,5 +73,7 @@ Host-side configuration is untested.
 
 - Integration tests use a fake Ollama (`src/__tests__/fake-ollama.ts`) and the test DB on port 5434.
 - Real Ollama can be used only after the host is set up (`npm run proxy:check`).
+- Tests that touch Google run in a temp directory with fake credentials and a stubbed `OAuth2Client`;
+  never run them from the repo root (it holds the real `credentials.json`/`token.json`).
 - `scripts/test-proxy-policy.sh` validates the nginx template locally; it does not prove the
   deployed host is configured correctly.
