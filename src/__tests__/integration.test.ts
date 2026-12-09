@@ -1,13 +1,17 @@
-import { describe, it, before, beforeEach, after } from "node:test";
+import { describe, it, before, beforeEach, afterEach, after } from "node:test";
+import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { OAuth2Client } from "google-auth-library";
 import pg from "pg";
 import { iniciarFakeOllama, vetorFalso } from "./fake-ollama.js";
+import { CREDENCIAIS_FALSAS, TOKEN_FALSO, emPasta } from "./pasta-temporaria.js";
 
 // Estes testes precisam do banco de teste (docker-compose.test.yml) e são
 // executados por scripts/test-integration.sh, que exporta as variáveis de ambiente.
@@ -194,6 +198,60 @@ describe("llm (src/llm.ts)", () => {
   it("embed rejects when the embedding count does not match the inputs", async () => {
     fake.forcarContagemEmbeddings(1);
     await assert.rejects(m.embed(["a", "b"]), /Ollama returned 1 embeddings for 2 inputs/);
+  });
+});
+
+// -------------------------------------------------------------------- intencao
+
+describe("intencao (src/intencao.ts)", () => {
+  let m: typeof import("../intencao.js");
+  before(async () => {
+    m = await import("../intencao.js");
+  });
+
+  const VALORES = ["anotar", "listar_periodo", "perguntar", "agendar", "desconhecida"] as const;
+  const FRASE = "Hoje terminei o relatório da empresa Alfa";
+
+  for (const valor of VALORES) {
+    it(`classificar returns "${valor}" with one chat call and the expected request`, async () => {
+      fake.filaChat.push(JSON.stringify({ intencao: valor }));
+      assert.equal(await m.classificar(FRASE), valor);
+      assert.equal(chamadasChat().length, 1);
+      assert.equal(fake.chamadas.filter((c) => c.rota === "/api/embed").length, 0);
+      const { messages, format } = chamadasChat()[0]!.corpo;
+      assert.equal(messages[1].content, FRASE);
+      assert.deepEqual(format.properties.intencao.enum, [...VALORES]);
+    });
+  }
+
+  it("classificar retries after invalid JSON, sending the correction", async () => {
+    fake.filaChat.push("isto não é json", '{"intencao":"perguntar"}');
+    assert.equal(await m.classificar(FRASE), "perguntar");
+    const chamadas = chamadasChat();
+    assert.equal(chamadas.length, 2);
+    const { messages } = chamadas[1]!.corpo;
+    assert.equal(messages.length, 4);
+    assert.equal(messages[2].role, "assistant");
+    assert.equal(messages[2].content, "isto não é json");
+    assert.match(messages[3].content, /^JSON inválido/);
+  });
+
+  it("classificar retries when the value is not a known intent", async () => {
+    fake.filaChat.push('{"intencao":"apagar"}', '{"intencao":"anotar"}');
+    assert.equal(await m.classificar(FRASE), "anotar");
+    const chamadas = chamadasChat();
+    assert.equal(chamadas.length, 2);
+    const { messages } = chamadas[1]!.corpo;
+    assert.equal(messages.length, 4);
+    assert.equal(messages[2].role, "assistant");
+    assert.equal(messages[2].content, '{"intencao":"apagar"}');
+    assert.match(messages[3].content, /^JSON inválido/);
+  });
+
+  it("classificar rejects after two invalid answers", async () => {
+    fake.filaChat.push("lixo", "mais lixo");
+    await assert.rejects(m.classificar(FRASE), /Model did not return valid JSON after 2 attempts/);
+    assert.equal(chamadasChat().length, 2);
   });
 });
 
@@ -630,6 +688,116 @@ describe("agenda (src/agenda.ts)", () => {
     const depois = proximoDiaCitado("quarta às 15", new Date(), process.env.TIMEZONE!);
     assert.ok(data === antes || data === depois, String(data));
   });
+
+  describe("criarEvento", () => {
+    let pasta: string;
+    before(async () => {
+      pasta = await mkdtemp(join(tmpdir(), "ass-evento-"));
+      await writeFile(join(pasta, "credentials.json"), JSON.stringify(CREDENCIAIS_FALSAS));
+      await writeFile(join(pasta, "token.json"), JSON.stringify(TOKEN_FALSO));
+    });
+    after(async () => {
+      await rm(pasta, { recursive: true, force: true });
+    });
+
+    const INICIO = "2000-01-03T15:00:00";
+    const FIM = "2000-01-03T16:00:00";
+
+    /** Substitui a chamada HTTP do cliente OAuth: nenhum pedido sai da máquina. */
+    function simularGoogle(t: TestContext, resposta: () => unknown) {
+      const mock = t.mock.method(OAuth2Client.prototype, "request", async () => resposta() as never);
+      assert.equal(OAuth2Client.prototype.request, mock, "the OAuth2Client.request mock must be installed");
+      return mock;
+    }
+    const ok = (htmlLink: string) => () => ({ data: { htmlLink }, status: 200, headers: {} });
+    const chamar = (...args: Parameters<typeof m.criarEvento>) =>
+      emPasta(pasta, async () => {
+        assert.equal(process.cwd(), pasta);
+        return m.criarEvento(...args);
+      });
+
+    it("inserts the event with a client-side id and returns the link", async (t) => {
+      const request = simularGoogle(t, ok("https://calendar.example/evento-1"));
+      assert.equal(await chamar("Dentista", INICIO, FIM), "https://calendar.example/evento-1");
+      assert.equal(request.mock.callCount(), 1);
+      const chamada = request.mock.calls[0]!;
+      const opcoes = chamada.arguments[0] as unknown as { url: string; method: string; data: any };
+      assert.equal(opcoes.url, "https://www.googleapis.com/calendar/v3/calendars/primary/events");
+      assert.equal(opcoes.method, "POST");
+      assert.match(opcoes.data.id, /^[0-9a-f]{32}$/);
+      assert.deepEqual(opcoes.data, {
+        id: opcoes.data.id,
+        summary: "Dentista",
+        start: { dateTime: INICIO, timeZone: process.env.TIMEZONE },
+        end: { dateTime: FIM, timeZone: process.env.TIMEZONE },
+      });
+      assert.equal((chamada.this as OAuth2Client).credentials.access_token, "fake-access");
+    });
+
+    it("uses a different id on every call", async (t) => {
+      const request = simularGoogle(t, ok("https://calendar.example/e"));
+      await chamar("Dentista", INICIO, FIM);
+      await chamar("Dentista", INICIO, FIM);
+      const [a, b] = request.mock.calls.map((c) => (c.arguments[0] as any).data.id);
+      assert.equal(request.mock.callCount(), 2);
+      assert.notEqual(a, b);
+    });
+
+    it("maps an invalid_grant response to a re-login message and keeps the cause", async (t) => {
+      const original = Object.assign(new Error("Request failed with status code 400"), {
+        response: { data: { error: "invalid_grant" } },
+      });
+      simularGoogle(t, () => {
+        throw original;
+      });
+      await assert.rejects(chamar("Dentista", INICIO, FIM), (erro: any) => {
+        assert.equal(
+          erro.message,
+          "Google authorization expired or revoked (invalid_grant). Delete token.json and run: npm run auth:google",
+        );
+        assert.equal(erro.cause, original);
+        return true;
+      });
+    });
+
+    it("maps an invalid_grant message to the same re-login message", async (t) => {
+      const original = new Error("invalid_grant");
+      simularGoogle(t, () => {
+        throw original;
+      });
+      await assert.rejects(chamar("Dentista", INICIO, FIM), (erro: any) => {
+        assert.match(erro.message, /^Google authorization expired or revoked \(invalid_grant\)/);
+        assert.equal(erro.cause, original);
+        return true;
+      });
+    });
+
+    it("rethrows any other error unchanged", async (t) => {
+      const original = Object.assign(new Error("Forbidden"), { response: { data: { error: "forbidden" } } });
+      simularGoogle(t, () => {
+        throw original;
+      });
+      await assert.rejects(chamar("Dentista", INICIO, FIM), (erro: unknown) => erro === original);
+    });
+
+    it("fails before any request when token.json is missing", async (t) => {
+      const vazia = await mkdtemp(join(tmpdir(), "ass-evento-vazia-"));
+      try {
+        await writeFile(join(vazia, "credentials.json"), await readFile(join(pasta, "credentials.json")));
+        const request = simularGoogle(t, ok("https://calendar.example/e"));
+        await assert.rejects(
+          emPasta(vazia, async () => {
+            assert.equal(process.cwd(), vazia);
+            return m.criarEvento("Dentista", INICIO, FIM);
+          }),
+          { message: "Google token not found. Run: npm run auth:google" },
+        );
+        assert.equal(request.mock.callCount(), 0);
+      } finally {
+        await rm(vazia, { recursive: true, force: true });
+      }
+    });
+  });
 });
 
 // --------------------------------------------------------------------- ingest
@@ -668,5 +836,404 @@ describe("ingest (src/ingest.ts)", () => {
       assert.match(String(erro.stderr), /Folder not found/);
       return true;
     });
+  });
+});
+
+// ------------------------------------------------------------------ eval/run.ts
+
+describe("eval/run.ts", () => {
+  type Caso = { frase: string; esperado: string };
+  const INTENCOES = ["anotar", "listar_periodo", "perguntar", "agendar", "desconhecida"];
+  let casos: Caso[];
+  before(async () => {
+    casos = JSON.parse(await readFile(join(RAIZ, "eval/casos.json"), "utf8")) as Caso[];
+    assert.ok(casos.length >= 2, "eval/casos.json needs at least two cases");
+  });
+
+  const rodar = () =>
+    execFileAsync(process.execPath, ["--import", "tsx", "eval/run.ts"], {
+      cwd: RAIZ,
+      env: { ...process.env, OLLAMA_URL: fake.url },
+    }).then(
+      (r) => ({ codigo: 0, stdout: r.stdout, stderr: r.stderr }),
+      (erro: any) => ({ codigo: erro.code as number, stdout: String(erro.stdout), stderr: String(erro.stderr) }),
+    );
+
+  it("prints each miss and the total, exits 1, and reports why a case errored", async () => {
+    const [primeiro, segundo, ...resto] = casos as [Caso, Caso, ...Caso[]];
+    const errada = INTENCOES.find((i) => i !== segundo.esperado)!;
+    fake.forcarErro(500, "boom");
+    fake.filaChat.push(JSON.stringify({ intencao: errada }));
+    for (const c of resto) fake.filaChat.push(JSON.stringify({ intencao: c.esperado }));
+
+    const r = await rodar();
+    assert.equal(r.codigo, 1);
+    assert.equal(
+      r.stdout,
+      [
+        `FAILED "${primeiro.frase}": expected ${primeiro.esperado}, got ERROR`,
+        `FAILED "${segundo.frase}": expected ${segundo.esperado}, got ${errada}`,
+        `${casos.length - 2}/${casos.length} correct`,
+        "",
+      ].join("\n"),
+    );
+    assert.match(r.stderr, /Error classifying ".*": Ollama request to \/api\/chat failed with HTTP 500/);
+  });
+
+  it("prints only the total and exits 0 when every case is correct", async () => {
+    for (const c of casos) fake.filaChat.push(JSON.stringify({ intencao: c.esperado }));
+    const r = await rodar();
+    assert.equal(r.codigo, 0);
+    assert.equal(r.stdout, `${casos.length}/${casos.length} correct\n`);
+    assert.equal(chamadasChat().length, casos.length);
+  });
+});
+
+// ------------------------------------------------------------------ main.ts
+
+type SaidaDoChat = { codigo: number | null; stdout: string; stderr: string; msAteSair: number };
+
+const filhos = new Set<ChildProcess>();
+const pastasDeChat = new Set<string>();
+
+/**
+ * Abre src/main.ts como processo filho: stdin redirecionado (sem terminal), banco e Ollama de teste,
+ * numa pasta nova SEM credentials.json/token.json (o chat nunca toca o Google real).
+ */
+async function abrirChat() {
+  const pasta = await mkdtemp(join(tmpdir(), "ass-chat-"));
+  pastasDeChat.add(pasta);
+  assert.deepEqual(await readdir(pasta), [], "the chat folder must start empty");
+  const filho = spawn(
+    process.execPath,
+    ["--import", import.meta.resolve("tsx"), join(RAIZ, "src/main.ts")],
+    {
+      cwd: pasta,
+      env: {
+        ...process.env,
+        OLLAMA_URL: fake.url,
+        WHISPER_BIN: "",
+        WHISPER_MODEL: "",
+        TSX_TSCONFIG_PATH: join(RAIZ, "tsconfig.json"),
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
+  filhos.add(filho);
+  filho.stdin.on("error", () => {});
+  filho.stdout.setEncoding("utf8");
+  filho.stderr.setEncoding("utf8");
+
+  let stdout = "";
+  let stderr = "";
+  let cursor = 0;
+  let saiu = false;
+  const avisar = new Set<() => void>();
+  const acordar = () => {
+    for (const verificar of [...avisar]) verificar();
+  };
+  filho.stdout.on("data", (parte: string) => {
+    stdout += parte;
+    acordar();
+  });
+  filho.stderr.on("data", (parte: string) => {
+    stderr += parte;
+  });
+  const codigo = new Promise<number | null>((resolve) => {
+    filho.once("close", (c) => {
+      saiu = true;
+      acordar();
+      resolve(c);
+    });
+  });
+
+  const esperar = (texto: string) =>
+    new Promise<void>((resolve, reject) => {
+      const verificar = () => {
+        const i = stdout.indexOf(texto, cursor);
+        if (i >= 0) {
+          cursor = i + texto.length;
+          limpar();
+          resolve();
+        } else if (saiu) {
+          limpar();
+          reject(new Error(`Chat exited before printing ${JSON.stringify(texto)}\nstdout: ${stdout}\nstderr: ${stderr}`));
+        }
+      };
+      const limite = setTimeout(() => {
+        limpar();
+        reject(new Error(`Timed out waiting for ${JSON.stringify(texto)}\nstdout: ${stdout}\nstderr: ${stderr}`));
+      }, 10_000);
+      const limpar = () => {
+        clearTimeout(limite);
+        avisar.delete(verificar);
+      };
+      avisar.add(verificar);
+      verificar();
+    });
+
+  return {
+    pasta,
+    esperar,
+    /** Com stdin redirecionado, o readline descarta a linha que chega sem pergunta pendente: espere o prompt antes. */
+    async dizer(linha: string) {
+      await esperar("\n> ");
+      filho.stdin.write(`${linha}\n`);
+    },
+    /** Resposta a uma pergunta de confirmação já exibida. */
+    enviar(linha: string) {
+      filho.stdin.write(`${linha}\n`);
+    },
+    escreverBruto(texto: string) {
+      filho.stdin.write(texto);
+    },
+    /** Espera o processo sair sozinho (sem fechar o stdin), para provar que um comando encerra o chat. */
+    async aguardarSaida(): Promise<number | null> {
+      return Promise.race([
+        codigo,
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error(`Chat did not exit on its own\nstdout: ${stdout}\nstderr: ${stderr}`)), 10_000).unref();
+        }),
+      ]);
+    },
+    async encerrar(): Promise<SaidaDoChat> {
+      const inicio = Date.now();
+      filho.stdin.end();
+      const c = await codigo;
+      const msAteSair = Date.now() - inicio;
+      await rm(pasta, { recursive: true, force: true });
+      return { codigo: c, stdout, stderr, msAteSair };
+    },
+    saidas: () => ({ stdout, stderr }),
+  };
+}
+
+describe("main (src/main.ts)", () => {
+  afterEach(async () => {
+    for (const filho of filhos) filho.kill("SIGKILL");
+    filhos.clear();
+    // remove também as pastas de testes que falharam antes de encerrar()
+    for (const pasta of pastasDeChat) await rm(pasta, { recursive: true, force: true });
+    pastasDeChat.clear();
+  });
+
+  const FRASE = "Hoje terminei o relatório da empresa Alfa";
+  const EXTRACAO = JSON.stringify({
+    anotacoes: [
+      { data: "2000-01-03", empresa: "Alfa", tarefa: "Relatório", status: "concluida", resumo: "Terminei o relatório" },
+    ],
+  });
+  const INTENCAO = (i: string) => JSON.stringify({ intencao: i });
+  const linhas = async () => (await poolTeste.query("SELECT id::int AS id, texto_original FROM anotacoes ORDER BY id")).rows;
+  const embeds = () => fake.chamadas.filter((c) => c.rota === "/api/embed").length;
+  const nota = (resumo: string) =>
+    inserirAnotacao({ data: "2000-01-03", empresa: "Alfa", tarefa: "Relatório", status: "concluida", resumo });
+
+  it("saves a note after the user confirms with s", async () => {
+    fake.filaChat.push(INTENCAO("anotar"), EXTRACAO);
+    const chat = await abrirChat();
+    await chat.dizer(FRASE);
+    await chat.esperar("Confirma? (s/N) ");
+    chat.enviar("s");
+    await chat.esperar("Salvo.");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.deepEqual(await linhas(), [{ id: 1, texto_original: FRASE }]);
+    assert.match(r.stderr, /\[intent\] anotar/);
+  });
+
+  it("discards the note after n", async () => {
+    fake.filaChat.push(INTENCAO("anotar"), EXTRACAO);
+    const chat = await abrirChat();
+    await chat.dizer(FRASE);
+    await chat.esperar("Confirma? (s/N) ");
+    chat.enviar("n");
+    await chat.esperar("Descartado.");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.deepEqual(await linhas(), []);
+    assert.equal(embeds(), 0);
+  });
+
+  it("discards the note on a bare Enter", async () => {
+    fake.filaChat.push(INTENCAO("anotar"), EXTRACAO);
+    const chat = await abrirChat();
+    await chat.dizer(FRASE);
+    await chat.esperar("Confirma? (s/N) ");
+    chat.enviar("");
+    await chat.esperar("Descartado.");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.deepEqual(await linhas(), []);
+  });
+
+  it("discards the note when the input ends at the confirmation", async () => {
+    fake.filaChat.push(INTENCAO("anotar"), EXTRACAO);
+    const chat = await abrirChat();
+    await chat.dizer(FRASE);
+    await chat.esperar("Confirma? (s/N) ");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.match(r.stdout, /Descartado\./);
+    assert.deepEqual(await linhas(), []);
+  });
+
+  it("does not take an answer typed ahead as a confirmation when the input is redirected", async () => {
+    fake.filaChat.push(INTENCAO("anotar"), EXTRACAO);
+    const chat = await abrirChat();
+    await chat.esperar("\n> ");
+    chat.escreverBruto(`${FRASE}\ns\n`);
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.match(r.stdout, /Alfa/);
+    assert.match(r.stdout, /Descartado\./);
+    assert.deepEqual(await linhas(), []);
+    assert.equal(chamadasChat().length, 2);
+  });
+
+  it("finishes the request in progress when the input ends right after it", async () => {
+    await nota("Resumo da Alfa");
+    fake.filaChat.push(INTENCAO("listar_periodo"), JSON.stringify({ de: "2000-01-01", ate: "2000-12-31", empresa: null }));
+    fake.atrasarProximaResposta(300);
+    const chat = await abrirChat();
+    await chat.dizer("O que eu fiz em 2000?");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.match(r.stdout, /#1 2000-01-03 \| Alfa \| concluida \| Resumo da Alfa/);
+  });
+
+  it("creates an event only after s: with no Google files it fails at that point, not before", async () => {
+    fake.filaChat.push(
+      INTENCAO("agendar"),
+      JSON.stringify({ titulo: "Dentista", data: "2000-01-03", hora: "15:00", duracaoMinutos: null }),
+    );
+    const chat = await abrirChat();
+    await chat.dizer("Marca dentista amanhã às 15");
+    await chat.esperar("Confirma? (s/N) ");
+    const { stdout: tabela } = chat.saidas();
+    assert.match(tabela, /Dentista/);
+    assert.match(tabela, /2000-01-03T15:00:00/);
+    assert.match(tabela, /2000-01-03T16:00:00/);
+    assert.ok(tabela.includes(process.env.TIMEZONE!));
+    assert.ok(!/credentials\.json/.test(chat.saidas().stderr), "nothing may touch Google before the confirmation");
+    chat.enviar("s");
+    await chat.esperar("\n> ");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.match(r.stderr, /Error: credentials\.json not found\. See docs\/runbooks\/google-calendar\.md/);
+    assert.ok(!r.stdout.includes("Criado:"));
+  });
+
+  it("discards the event after n without touching Google", async () => {
+    fake.filaChat.push(
+      INTENCAO("agendar"),
+      JSON.stringify({ titulo: "Dentista", data: "2000-01-03", hora: "15:00", duracaoMinutos: null }),
+    );
+    const chat = await abrirChat();
+    await chat.dizer("Marca dentista amanhã às 15");
+    await chat.esperar("Confirma? (s/N) ");
+    chat.enviar("n");
+    await chat.esperar("Descartado.");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.ok(!r.stderr.includes("credentials.json"));
+  });
+
+  it("asks for the full request when the event has no time", async () => {
+    fake.filaChat.push(
+      INTENCAO("agendar"),
+      JSON.stringify({ titulo: "Dentista", data: "2000-01-03", hora: null, duracaoMinutos: null }),
+    );
+    const chat = await abrirChat();
+    await chat.dizer("Marca dentista amanhã");
+    await chat.esperar("Faltou informação. Repita o pedido completo: o quê, dia e hora.");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.ok(!r.stdout.includes("Confirma?"));
+  });
+
+  it("deletes a note after s, leaves the others and never calls the model", async () => {
+    await nota("Primeira");
+    await nota("Segunda");
+    await nota("Terceira");
+    const chat = await abrirChat();
+    await chat.dizer("apagar #2");
+    await chat.esperar("Apagar a anotação #2? (s/N) ");
+    assert.match(chat.saidas().stdout, /Segunda/);
+    chat.enviar("s");
+    await chat.esperar("Apagada.");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.deepEqual((await linhas()).map((l) => l.id), [1, 3]);
+    assert.match(r.stderr, /\[command\] apagar #2/);
+    assert.equal(fake.chamadas.length, 0);
+  });
+
+  it("keeps the note after n and exits promptly when the input ends", async () => {
+    await nota("Primeira");
+    const chat = await abrirChat();
+    await chat.dizer("apagar #1");
+    await chat.esperar("Apagar a anotação #1? (s/N) ");
+    chat.enviar("n");
+    await chat.esperar("Nada foi apagado.");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.ok(r.msAteSair < 5000, `took ${r.msAteSair} ms to exit`);
+    assert.equal((await linhas()).length, 1);
+  });
+
+  it("keeps the note when the input ends at the delete confirmation", async () => {
+    await nota("Primeira");
+    const chat = await abrirChat();
+    await chat.dizer("apagar #1");
+    await chat.esperar("Apagar a anotação #1? (s/N) ");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.match(r.stdout, /Nada foi apagado\./);
+    assert.equal((await linhas()).length, 1);
+  });
+
+  it("reports a note that disappeared before the confirmation", async () => {
+    await nota("Primeira");
+    const chat = await abrirChat();
+    await chat.dizer("apagar #1");
+    await chat.esperar("Apagar a anotação #1? (s/N) ");
+    await poolTeste.query("DELETE FROM anotacoes WHERE id = 1");
+    chat.enviar("s");
+    await chat.esperar("Não encontrei a anotação #1; nada foi apagado.");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+  });
+
+  it("handles unknown ids and ambiguous delete requests without the model", async () => {
+    const chat = await abrirChat();
+    await chat.dizer("apagar #99");
+    await chat.esperar("Não encontrei a anotação #99.");
+    await chat.dizer("apagar a última anotação");
+    await chat.esperar("Para apagar, diga o número de uma anotação por vez, por exemplo: apagar #12.");
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    assert.ok(!r.stdout.includes("Apagar a anotação"), "an unknown id must not ask for confirmation");
+    assert.match(r.stderr, /\[command\] apagar: no single valid id/);
+    assert.equal(fake.chamadas.length, 0);
+  });
+
+  it("survives a model error, answers an unknown intent, explains /voz and exits on sair", async () => {
+    const chat = await abrirChat();
+    await chat.dizer("qualquer coisa");
+    await chat.esperar("\n> ");
+    fake.filaChat.push(INTENCAO("desconhecida"));
+    chat.enviar("banana azul talvez");
+    await chat.esperar("Não entendi. Pode reformular?");
+    await chat.dizer("/voz");
+    await chat.dizer("sair");
+    // `sair` deve encerrar sozinho: o stdin ainda está aberto, então um EOF não pode mascarar a falha
+    assert.equal(await chat.aguardarSaida(), 0);
+    const r = await chat.encerrar();
+    assert.equal(r.codigo, 0, r.stderr);
+    // só a chamada que falhou e `banana azul talvez` chegam ao modelo; `/voz` e `sair` não
+    assert.equal(fake.chamadas.filter((c) => c.rota === "/api/chat").length, 2);
+    assert.match(r.stderr, /Error: Ollama request to \/api\/chat failed with HTTP 500/);
+    assert.match(r.stderr, /Error: Set WHISPER_BIN and WHISPER_MODEL in \.env \(run scripts\/install-whisper\.sh\)/);
   });
 });

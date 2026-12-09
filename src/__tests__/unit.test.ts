@@ -1,6 +1,15 @@
-import { describe, it, before } from "node:test";
+import { describe, it, before, beforeEach, afterEach } from "node:test";
+import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { OAuth2Client } from "google-auth-library";
+import { CREDENCIAIS_FALSAS, emPasta } from "./pasta-temporaria.js";
 
 // Cada suite carrega o seu módulo com import dinâmico em before():
 // um módulo ainda não escrito derruba só a própria suite.
@@ -489,6 +498,254 @@ describe("autorizacao (src/autorizacao.ts)", () => {
     assert.throws(
       () => m.validarCallback(new URL("http://127.0.0.1:8085/?state=s"), "s"),
       /without authorization code/,
+    );
+  });
+});
+
+// Porta efêmera do SO, liberada logo antes do uso. Há uma janela de corrida teórica (outro processo
+// pegar a porta nesse intervalo), aceitável: só loopback, o SO não reatribui portas efêmeras em
+// sequência imediata e o teste de "porta ocupada" usa a própria porta, sem depender disto.
+async function portaLivre(): Promise<number> {
+  const servidor = createServer();
+  await new Promise<void>((resolve) => servidor.listen(0, "127.0.0.1", resolve));
+  const { port } = servidor.address() as AddressInfo;
+  await new Promise<void>((resolve) => servidor.close(() => resolve()));
+  return port;
+}
+
+describe("executarLogin (src/autorizacao.ts)", () => {
+  let m: typeof import("../autorizacao.js");
+  let pasta: string;
+  before(async () => {
+    m = await import("../autorizacao.js");
+  });
+  beforeEach(async () => {
+    pasta = await mkdtemp(join(tmpdir(), "ass-login-"));
+  });
+  afterEach(async () => {
+    await rm(pasta, { recursive: true, force: true });
+  });
+
+  const gravarCredenciais = () => writeFile(join(pasta, "credentials.json"), JSON.stringify(CREDENCIAIS_FALSAS));
+
+  /** Inicia o login e devolve o desfecho (sem rejeição solta), a URL impressa e o log. */
+  function iniciar(t: TestContext, porta: number) {
+    const logs: string[] = [];
+    let achou: (url: string) => void = () => {};
+    const url = new Promise<string>((resolve) => {
+      achou = resolve;
+    });
+    t.mock.method(console, "log", (...args: unknown[]) => {
+      const texto = args.join(" ");
+      logs.push(texto);
+      const encontrada = /https:\/\/accounts\.google\.com\S+/.exec(texto);
+      if (encontrada) achou(encontrada[0]);
+    });
+    assert.equal(process.cwd(), pasta, "login must run in the temporary folder");
+    const desfecho = m.executarLogin(porta).then(
+      () => undefined,
+      (erro: unknown) => erro,
+    );
+    return { desfecho, url, logs };
+  }
+
+  const base = (porta: number) => `http://127.0.0.1:${porta}`;
+
+  it("completes the PKCE flow, writes token.json with mode 600 and closes the server", async (t) => {
+    await gravarCredenciais();
+    await writeFile(join(pasta, "token.json"), "{}");
+    await chmod(join(pasta, "token.json"), 0o644); // o umask pode ter reduzido o modo na criação
+    assert.equal((await stat(join(pasta, "token.json"))).mode & 0o777, 0o644);
+    const tokens = { access_token: "fake-access", refresh_token: "fake-refresh" };
+    const getToken = t.mock.method(OAuth2Client.prototype, "getToken", async () => ({ tokens, res: null }) as never);
+    assert.equal(getToken.mock.callCount(), 0);
+    const porta = await portaLivre();
+
+    await emPasta(pasta, async () => {
+      const { desfecho, url, logs } = iniciar(t, porta);
+      const autorizacao = new URL(await url);
+      const estado = autorizacao.searchParams.get("state")!;
+      assert.match(estado, /^[0-9a-f]{32}$/);
+
+      const favicon = await fetch(`${base(porta)}/favicon.ico`);
+      assert.equal(favicon.status, 404);
+      assert.equal((await favicon.text()).trim(), "Not found");
+      const post = await fetch(`${base(porta)}/?code=x&state=${estado}`, { method: "POST" });
+      assert.equal(post.status, 404);
+      assert.equal(getToken.mock.callCount(), 0);
+
+      const ok = await fetch(`${base(porta)}/?code=abc&state=${estado}`);
+      assert.equal(ok.status, 200);
+      assert.equal((await ok.text()).trim(), "Authorization complete. You can close this tab.");
+      assert.equal(await desfecho, undefined);
+
+      assert.equal(getToken.mock.callCount(), 1);
+      const argumento = getToken.mock.calls[0]!.arguments[0] as unknown as {
+        code: string;
+        codeVerifier: string;
+        redirect_uri: string;
+      };
+      assert.equal(argumento.code, "abc");
+      assert.equal(argumento.redirect_uri, base(porta));
+      const desafio = createHash("sha256").update(argumento.codeVerifier).digest("base64url");
+      assert.equal(autorizacao.searchParams.get("code_challenge"), desafio);
+
+      assert.deepEqual(JSON.parse(await readFile("token.json", "utf8")), tokens);
+      assert.equal((await stat("token.json")).mode & 0o777, 0o600);
+      assert.ok(logs.includes("Saved token.json (mode 600)."), `logs: ${logs.join(" | ")}`);
+      await assert.rejects(fetch(`${base(porta)}/`), (erro: any) => erro.cause?.code === "ECONNREFUSED");
+    });
+  });
+
+  it("rejects a callback with a different state without exchanging the code", async (t) => {
+    await gravarCredenciais();
+    const getToken = t.mock.method(OAuth2Client.prototype, "getToken", async () => ({ tokens: {}, res: null }) as never);
+    const porta = await portaLivre();
+
+    await emPasta(pasta, async () => {
+      const { desfecho, url } = iniciar(t, porta);
+      await url;
+      const r = await fetch(`${base(porta)}/?state=errado&code=abc`);
+      assert.equal(r.status, 400);
+      assert.equal((await r.text()).trim(), "Authorization failed. See the terminal for details.");
+      const erro = await desfecho;
+      assert.ok(erro instanceof Error);
+      assert.match(erro.message, /OAuth state mismatch/);
+      assert.equal(getToken.mock.callCount(), 0);
+      await assert.rejects(stat("token.json"), { code: "ENOENT" });
+    });
+  });
+
+  it("rejects when Google reports an error", async (t) => {
+    await gravarCredenciais();
+    t.mock.method(OAuth2Client.prototype, "getToken", async () => ({ tokens: {}, res: null }) as never);
+    const porta = await portaLivre();
+
+    await emPasta(pasta, async () => {
+      const { desfecho, url } = iniciar(t, porta);
+      const estado = new URL(await url).searchParams.get("state")!;
+      const r = await fetch(`${base(porta)}/?error=access_denied&state=${estado}`);
+      assert.equal(r.status, 400);
+      const erro = await desfecho;
+      assert.ok(erro instanceof Error);
+      assert.match(erro.message, /Authorization rejected by Google: access_denied/);
+    });
+  });
+
+  it("fails with a clear message when the port is in use, without printing the URL", async (t) => {
+    await gravarCredenciais();
+    const ocupante = createServer();
+    await new Promise<void>((resolve) => ocupante.listen(0, "127.0.0.1", resolve));
+    try {
+      const porta = (ocupante.address() as AddressInfo).port;
+      await emPasta(pasta, async () => {
+        const { desfecho, logs } = iniciar(t, porta);
+        const erro = await desfecho;
+        assert.ok(erro instanceof Error);
+        assert.match(erro.message, /Port \d+ on 127\.0\.0\.1 is already in use/);
+        assert.equal(logs.length, 0);
+      });
+    } finally {
+      await new Promise<void>((resolve) => ocupante.close(() => resolve()));
+    }
+  });
+
+  it("fails before listening when credentials.json is missing", async (t) => {
+    const porta = await portaLivre();
+    await emPasta(pasta, async () => {
+      const { desfecho } = iniciar(t, porta);
+      const erro = await desfecho;
+      assert.ok(erro instanceof Error);
+      assert.equal(erro.message, "credentials.json not found. See docs/runbooks/google-calendar.md");
+    });
+    // a porta continua livre
+    const teste = createServer();
+    await new Promise<void>((resolve) => teste.listen(porta, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => teste.close(() => resolve()));
+  });
+
+  it("times out after five minutes without a callback and closes the server", async (t) => {
+    await gravarCredenciais();
+    const porta = await portaLivre();
+    await emPasta(pasta, async () => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const { desfecho, url } = iniciar(t, porta);
+      await url;
+      t.mock.timers.tick(300_000);
+      const erro = await desfecho;
+      assert.ok(erro instanceof Error);
+      assert.match(erro.message, /Timed out waiting for the Google callback/);
+      t.mock.timers.reset();
+    });
+    const teste = createServer();
+    await new Promise<void>((resolve) => teste.listen(porta, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => teste.close(() => resolve()));
+  });
+
+  it("warns when Google returns no refresh_token", async (t) => {
+    await gravarCredenciais();
+    t.mock.method(OAuth2Client.prototype, "getToken", async () => ({ tokens: { access_token: "fake-access" }, res: null }) as never);
+    const aviso = t.mock.method(console, "warn", () => {});
+    const porta = await portaLivre();
+    await emPasta(pasta, async () => {
+      const { desfecho, url } = iniciar(t, porta);
+      const estado = new URL(await url).searchParams.get("state")!;
+      const r = await fetch(`${base(porta)}/?code=abc&state=${estado}`);
+      assert.equal(r.status, 200);
+      assert.equal(await desfecho, undefined);
+    });
+    assert.equal(aviso.mock.callCount(), 1);
+    assert.match(String(aviso.mock.calls[0]!.arguments[0]), /no refresh_token/);
+  });
+});
+
+describe("carregarCliente (src/autorizacao.ts)", () => {
+  let m: typeof import("../autorizacao.js");
+  let pasta: string;
+  before(async () => {
+    m = await import("../autorizacao.js");
+  });
+  beforeEach(async () => {
+    pasta = await mkdtemp(join(tmpdir(), "ass-cliente-"));
+  });
+  afterEach(async () => {
+    await rm(pasta, { recursive: true, force: true });
+  });
+
+  it("loads the token from token.json into an OAuth2Client", async () => {
+    await writeFile(join(pasta, "credentials.json"), JSON.stringify(CREDENCIAIS_FALSAS));
+    await writeFile(join(pasta, "token.json"), JSON.stringify({ access_token: "fake-access", refresh_token: "fake-refresh" }));
+    const cliente = await emPasta(pasta, () => m.carregarCliente());
+    assert.equal(cliente.credentials.access_token, "fake-access");
+    assert.equal(cliente.credentials.refresh_token, "fake-refresh");
+  });
+
+  it("explains how to log in when token.json is missing", async () => {
+    await writeFile(join(pasta, "credentials.json"), JSON.stringify(CREDENCIAIS_FALSAS));
+    await assert.rejects(
+      emPasta(pasta, () => m.carregarCliente()),
+      { message: "Google token not found. Run: npm run auth:google" },
+    );
+  });
+
+  it("points to the runbook when credentials.json is missing", async () => {
+    await assert.rejects(
+      emPasta(pasta, () => m.carregarCliente()),
+      { message: "credentials.json not found. See docs/runbooks/google-calendar.md" },
+    );
+  });
+
+  it("reports invalid JSON in token.json without echoing its content", async () => {
+    await writeFile(join(pasta, "credentials.json"), JSON.stringify(CREDENCIAIS_FALSAS));
+    await writeFile(join(pasta, "token.json"), "{bad SEGREDO-NO-ARQUIVO");
+    await assert.rejects(
+      emPasta(pasta, () => m.carregarCliente()),
+      (erro: unknown) => {
+        assert.ok(erro instanceof Error);
+        assert.match(erro.message, /token\.json is not valid JSON/);
+        assert.ok(!erro.message.includes("SEGREDO-NO-ARQUIVO"));
+        return true;
+      },
     );
   });
 });
