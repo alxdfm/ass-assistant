@@ -48,15 +48,18 @@ and a fake Ollama). `eval/run.ts` is yours to write.
   `DELETE FROM trechos WHERE origem = '<file name>'` (`npm run db:psql`).
 - `npm run eval` (after writing `eval/run.ts`): compares intents with `eval/casos.json`.
 - `npm run chat`, with this manual script (no sensitive data):
-  1. A report mentioning two companies in one sentence: check that two notes are proposed.
+  1. A report mentioning two companies in one sentence: check that two notes are proposed, then confirm with `s`.
   2. `O que eu fiz hoje?`
   3. A question about one of the notes.
   4. A question with no base in your data: it must say it has no base.
   5. Ask to schedule something tomorrow: answer `n` first, then repeat and confirm.
-  6. `/voz` and speak one of the requests.
-  Nothing is saved or scheduled without your `s`. There is no conversation memory.
-  Ctrl+C or Ctrl+D right after an `s` waits for the save or event to finish; a second Ctrl+C quits
-  at once (the note is not saved; check the calendar, the event may or may not exist).
+  6. `apagar #<id>` with an id from step 2: answer `n` first (`Nada foi apagado.`), then repeat and
+     confirm (`Apagada.`). Use a note you do not need.
+  7. `/voz` and speak one of the requests.
+  Nothing is saved, deleted or scheduled without your `s`. There is no conversation memory.
+  Ctrl+C or Ctrl+D right after an `s` waits for the save, deletion or event to finish; a second Ctrl+C
+  quits at once (the note is not saved; the deletion may or may not have happened, list the period to
+  check; check the calendar, the event may or may not exist).
 
 ## Backup and restore
 
