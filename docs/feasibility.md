@@ -54,5 +54,5 @@ Reclaimable Docker images may free more space; cleaning them is the user's call.
 Host configs (hardening options, Vulkan bundling in the Ollama tarball, nginx drop-in, ufw),
 real models and GPU use, voice recording and transcription, and Google OAuth and event creation.
 No `src/` module is tested against real models or Google. Automated tests (fake Ollama, throwaway
-database) cover only part of `src/`: `main`, `voz`, `agenda`, `intencao`, `login-google` and the
-login flow in `autorizacao` have none.
+database) cover only part of `src/`: `main`, `voz`, `criarEvento` in `agenda`, `intencao`, `login-google`
+and the login flow in `autorizacao` have none.
