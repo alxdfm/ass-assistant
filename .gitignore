@@ -11,3 +11,4 @@ knowledge/*
 !knowledge/.gitkeep
 *.wav
 docs/private/
+.claude/
